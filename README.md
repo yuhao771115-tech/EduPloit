@@ -1,0 +1,95 @@
+# EduPloit
+
+面向课程学习、算法竞赛和文献阅读的个性化学习系统。当前提供独立的初始画像 Demo。[技术栈与部署架构](docs/技术栈与部署架构.md) · [开发计划](docs/开发计划.md)
+
+## 初始画像 Demo
+
+Demo 的对话暂存在后端进程内存中。在页面点击「重新测试」可开始一份新的画像，后端重启后会清空测试会话。启动只需要 Python 和 Node.js。
+
+从项目根目录启动后端。如已准备好 `.venv`，只需要运行最后一行。
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r backend/requirements.lock.txt
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --reload --host 127.0.0.1
+```
+
+在另一终端从项目根目录启动前端。如果使用项目内的 Node.js，先加载当前终端的 PATH。
+
+```powershell
+if (Test-Path -LiteralPath '.tools/node-path.txt') {
+    $projectNodePath = (Get-Content -LiteralPath '.tools/node-path.txt' -Raw).Trim()
+    $env:Path = "$projectNodePath;$env:Path"
+}
+npm.cmd --prefix frontend ci
+npm.cmd --prefix frontend run dev
+```
+
+打开[画像 Demo](http://127.0.0.1:5173/)，点击「开始对话」。访谈覆盖个人的多课程基础、近期补强方向、共同困难和通用学习习惯。每轮可选择、用自己的话回答，或跳过。可由 Qwen 判断何时结束，也可主动点击「完成并生成画像」。完成后自动进入「我的学习画像」，可以编辑学业背景并导出 JSON。近期补强课程与一般目标合计最多保存 5 项，整理时以同一访谈中的最新明确修改为准。[个人画像页面设计](docs/个人画像页面设计.md)
+
+### 配置 Qwen 对话与画像生成
+
+在[阿里云百炼控制台](https://bailian.console.aliyun.com/)创建 API Key。在项目根目录的 `.env` 添加以下配置。已有 `.env` 时保留其他设置。
+
+```dotenv
+DASHSCOPE_API_KEY=你的百炼API密钥
+DASHSCOPE_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+DASHSCOPE_CHAT_MODEL=qwen-plus
+```
+
+示例 URL 适用于北京地域的标准接口。其他地域或独立业务空间使用控制台所示的 Base URL。后端进程环境变量优先于 `.env`。保存后重启后端。开场问题、后续追问、选项和最终画像均通过配置的 Qwen API 生成。后端检查选项归属、JSON 结构及引用的用户原话。接口失败时页面保留当前输入，可以重试。[百炼 Key 官方说明](https://help.aliyun.com/zh/model-studio/get-api-key/) · [地域 Base URL](https://help.aliyun.com/zh/model-studio/base-url)
+
+## 完整开发环境与数据服务
+
+需要 Docker Desktop 的 Linux 引擎、Python 3.12 和 Node.js 24 LTS。从项目根目录执行以下命令。已有 `.env` 时保留本机配置。
+
+```powershell
+if (-not (Test-Path -LiteralPath '.env')) {
+    Copy-Item -LiteralPath '.env.example' -Destination '.env'
+    $localDbPassword = [Guid]::NewGuid().ToString('N')
+    (Get-Content -LiteralPath '.env' -Raw).Replace('replace_with_local_password', $localDbPassword) |
+        Set-Content -LiteralPath '.env' -Encoding ascii
+}
+
+docker compose up -d --wait
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r backend/requirements.lock.txt
+.\.venv\Scripts\python.exe -m alembic -c backend/alembic.ini upgrade head
+```
+
+启动后端。
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --reload --host 127.0.0.1
+```
+
+在另一终端启动前端。使用本项目的便携 Node.js 时，先将其目录加入当前终端的 PATH。
+
+```powershell
+if (Test-Path -LiteralPath '.tools/node-path.txt') {
+    $projectNodePath = (Get-Content -LiteralPath '.tools/node-path.txt' -Raw).Trim()
+    $env:Path = "$projectNodePath;$env:Path"
+}
+node --version
+npm.cmd --prefix frontend ci
+npm.cmd --prefix frontend run dev
+```
+
+打开 [前端](http://127.0.0.1:5173) 或 [FastAPI 文档](http://127.0.0.1:8000/docs)。[就绪检查](http://127.0.0.1:8000/api/health/ready) 同时验证 pgvector 查询和 Redis 连接。运行 `npm.cmd --prefix frontend run build` 检查类型与构建。
+
+## Qwen API
+
+后端读取进程环境变量或本机 `.env` 中的 `DASHSCOPE_API_KEY`。模型名、地域 Base URL 和向量维度见 `.env.example`。普通健康检查可在未配置模型 Key 时运行。
+
+可单独运行模型检查。它向百炼发送一条简短的测试对话和一条测试文本，验证结构化输出与向量维度。
+
+```powershell
+Push-Location backend
+try {
+    ..\.venv\Scripts\python.exe -m app.check_model_api
+} finally {
+    Pop-Location
+}
+```
+
+Docker 数据服务可用 `docker compose stop` 暂停。再次启动时会继续使用已存在的数据卷。

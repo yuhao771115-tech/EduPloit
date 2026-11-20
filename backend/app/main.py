@@ -1,0 +1,64 @@
+from typing import Literal
+
+from fastapi import FastAPI, Response
+from pydantic import BaseModel
+from redis import Redis
+from redis.exceptions import RedisError
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.database import get_engine
+from app.profile_demo.router import router as profile_demo_router
+from app.settings import get_settings
+
+
+app = FastAPI(title="EduPloit API")
+app.include_router(profile_demo_router)
+redis_client = Redis.from_url(
+    get_settings().redis_url,
+    socket_connect_timeout=2,
+    socket_timeout=2,
+)
+
+
+class Readiness(BaseModel):
+    status: Literal["ready", "unavailable"]
+    pgvector: bool
+    redis: bool
+
+
+@app.get("/api/health/live")
+def liveness() -> dict[str, str]:
+    return {"status": "alive"}
+
+
+@app.get("/api/health/ready")
+def readiness(response: Response) -> Readiness:
+    pgvector_ready = check_pgvector()
+    redis_ready = check_redis()
+    ready = pgvector_ready and redis_ready
+    if not ready:
+        response.status_code = 503
+    return Readiness(
+        status="ready" if ready else "unavailable",
+        pgvector=pgvector_ready,
+        redis=redis_ready,
+    )
+
+
+def check_pgvector() -> bool:
+    if not get_settings().postgres_password:
+        return False
+    try:
+        with get_engine().connect() as connection:
+            distance = connection.scalar(text("SELECT '[1,0]'::vector <=> '[1,0]'::vector"))
+    except SQLAlchemyError:
+        return False
+    return distance == 0
+
+
+def check_redis() -> bool:
+    try:
+        return bool(redis_client.ping())
+    except RedisError:
+        return False
