@@ -172,8 +172,16 @@ class GeneratedProfile(Shape):
     evidence: list[Evidence]
 
 
+FeedbackPreference = Literal["hint_first", "explain_mistake", "walkthrough"]
+
+
+class FeedbackPreferenceUpdate(Shape):
+    preference: FeedbackPreference | None
+
+
 class ProfileResult(Profile):
     evidence: list[Evidence] = Field(default_factory=list)
+    feedback_preference: FeedbackPreference | None = None
 
 
 class InterviewView(Shape):

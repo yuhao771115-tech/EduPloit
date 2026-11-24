@@ -4,13 +4,13 @@
 
 ## 初始画像 Demo
 
-Demo 的账号、登录状态、访谈和画像暂存在后端进程内存中。可以创建不同测试账号重复验证首次建档，后端重启后会清空 Demo 数据。启动只需要 Python 和 Node.js。
+账号、登录会话、建档问答、个人画像、小测和课程对话保存在 Docker 中的 PostgreSQL。后端重启后可以继续使用原账号。接入数据库前仅保存在进程内存里的账号需要重新注册。
 
-从项目根目录启动后端。如已准备好 `.venv`，只需要运行最后一行。
+首次运行先按下方的「完整开发环境与数据服务」配置 `.env` 和 Python 依赖。然后从项目根目录运行：
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r backend/requirements.lock.txt
+docker compose up -d --wait
+.\.venv\Scripts\python.exe -m alembic -c backend/alembic.ini upgrade head
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --reload --host 127.0.0.1
 ```
 
@@ -25,7 +25,9 @@ npm.cmd --prefix frontend ci
 npm.cmd --prefix frontend run dev
 ```
 
-打开[画像 Demo](http://127.0.0.1:5173/)，创建测试账号并登录。第一次建档的每轮可选择、用自己的话回答或跳过，完成后进入「个人信息」。再次登录时会恢复未完成访谈或直接展示已保存的画像。「课程学习」支持问答、历史回看和基础小测。「智能体工具 → 课程辅导智能体」支持基于 PNG、JPG、WebP、PDF、DOCX 和 PPTX 附件提问。历史对话和小测结果也保存在当前后端进程内存中。[个人画像页面设计](docs/个人画像页面设计.md)
+打开[画像 Demo](http://127.0.0.1:5173/)，创建测试账号并登录。第一次建档的每轮可选择、用自己的话回答或跳过，完成后进入「个人信息」。再次登录时会恢复未完成访谈或直接展示已保存的画像。「课程学习」支持问答、历史回看和基础小测。「智能体工具 → 课程辅导智能体」支持基于 PNG、JPG、WebP、PDF、DOCX 和 PPTX 附件提问。[个人画像页面设计](docs/个人画像页面设计.md)
+
+「智能体工具 → PPT生成智能体」支持多轮拟定、编辑和确认大纲。生成后可以点击幻灯片上的文字手动编辑，也可以在预览中继续发送修改要求。每次保存成稿都会记录一个版本，可从历史对话中回看、逐页预览或下载对应的 `.pptx`。PostgreSQL 按账号保存对话、大纲和版本内容，下载时根据所选版本生成文件。
 
 ### 配置 Qwen 对话与画像生成
 
@@ -61,6 +63,14 @@ python -m venv .venv
 PostgreSQL 和 Redis 使用 `eduploit_postgres_data` 和 `eduploit_redis_data` 两个命名卷，由 Docker Desktop 的 Linux 数据盘保存。当前开发机的数据盘为 `D:\DockerData\DockerDesktopWSL\disk\DockerDesktopWSL\disk\docker_data.vhdx`。在其他机器上，卷随该机器的 Docker 数据盘位置保存。
 
 Alembic 会依次启用 `vector`、创建账户与建档表、资料与作答表、生成事件与学习计划表。可用 `docker compose ps` 查看健康状态，并用 `.\.venv\Scripts\python.exe -m alembic -c backend/alembic.ini current` 查看数据库所在版本。[数据库设计](docs/数据库与权限设计.md)
+
+在项目根目录运行后端测试。启用 PostgreSQL 集成测试时，会为每项测试创建并清理独立的 schema。
+
+```powershell
+$env:PYTHONPATH = (Join-Path (Get-Location) 'backend')
+$env:EDUPLOIT_TEST_POSTGRES = '1'
+.\.venv\Scripts\python.exe -m unittest discover -s backend/tests
+```
 
 启动后端。
 

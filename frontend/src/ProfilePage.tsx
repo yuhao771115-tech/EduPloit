@@ -5,6 +5,7 @@ import { LearningAssessment } from "./LearningAssessment";
 
 type NullableText = string | null;
 type SelfReportedLevel = "entry" | "basic" | "proficient" | "advanced";
+export type FeedbackPreference = "hint_first" | "explain_mistake" | "walkthrough";
 export type AcademicBackground = { major: NullableText; year: NullableText; tools: NullableText };
 type Course = {
   subject: string;
@@ -29,9 +30,10 @@ export type InterviewProfile = {
   resource_preferences: { formats: string[]; first_choice: NullableText; other: NullableText };
   application_interests: { themes: string[]; other: NullableText };
   evidence: (Quote & { dimension: string })[];
+  feedback_preference: FeedbackPreference | null;
 };
 
-export type ProfileDimension = keyof Omit<InterviewProfile, "schema_version" | "evidence">;
+export type ProfileDimension = keyof Omit<InterviewProfile, "schema_version" | "evidence" | "feedback_preference">;
 export type InterviewAnswers = Partial<Record<ProfileDimension, "answered" | "skipped">>;
 
 function missingHint(answer?: InterviewAnswers[ProfileDimension]) {
@@ -197,12 +199,50 @@ function DimensionCard({
   );
 }
 
-export function ProfilePage({ profile, answers, error, busy, onSaveBackground }: {
+const feedbackOptions = [
+  { id: null, label: "未设置" },
+  { id: "hint_first", label: "先给提示" },
+  { id: "explain_mistake", label: "指出错因" },
+  { id: "walkthrough", label: "分步讲解" },
+] as const;
+
+type SaveFeedback = (preference: FeedbackPreference | null) => Promise<boolean>;
+
+function FeedbackPreferenceForm({ preference, busy, onSave }: {
+  preference: FeedbackPreference | null;
+  busy: boolean;
+  onSave: SaveFeedback;
+}) {
+  const [status, setStatus] = useState("");
+
+  async function save(next: FeedbackPreference | null) {
+    setStatus("");
+    if (await onSave(next)) setStatus(next ? "偏好已保存" : "偏好已清除");
+  }
+
+  return (
+    <fieldset className="feedback-options" disabled={busy}>
+      <legend className="profile-muted">遇到错误或卡住时，你希望得到哪种反馈？</legend>
+      <div className="profile-tags">
+        {feedbackOptions.map(({ id, label }) => (
+          <label key={id ?? "unset"} className="profile-tag feedback-option">
+            <input type="radio" name="learning-feedback" checked={preference === id} onChange={() => void save(id)} />
+            {label}
+          </label>
+        ))}
+      </div>
+      {status && <p className="profile-muted" role="status">{status}</p>}
+    </fieldset>
+  );
+}
+
+export function ProfilePage({ profile, answers, error, busy, onSaveBackground, onSaveFeedback }: {
   profile: InterviewProfile;
   answers: InterviewAnswers;
   error: string;
   busy: boolean;
   onSaveBackground: SaveBackground;
+  onSaveFeedback: SaveFeedback;
 }) {
   const { academic_background: background, learning_goals: goals, learning_difficulties: difficulties } = profile;
   const { learning_time: time, resource_preferences: preferences, application_interests: interests } = profile;
@@ -280,6 +320,10 @@ export function ProfilePage({ profile, answers, error, busy, onSaveBackground }:
             {interests.themes.length > 0 && <Tags items={interests.themes} />}
             {interests.other && <p>{interests.other}</p>}
             {!recorded.application_interests && missing("application_interests")}
+          </DimensionCard>
+
+          <DimensionCard id="profile-feedback" title="学习反馈偏好">
+            <FeedbackPreferenceForm preference={profile.feedback_preference} busy={busy} onSave={onSaveFeedback} />
           </DimensionCard>
         </div>
       </section>

@@ -1,13 +1,19 @@
 import asyncio
+from base64 import b64decode, b64encode
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from json import dumps
 from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
+from sqlalchemy import text
+from sqlalchemy.engine import Connection
+from starlette.concurrency import run_in_threadpool
 
-from app.learning_chat.attachments import MAX_FILE_BYTES, MAX_FILES, Material, parse_material
+from app import database
+from app.learning_chat.attachments import MAX_FILE_BYTES, MAX_FILES, EvidenceImage, Material, parse_material
 from app.learning_chat.model import MAX_CONTEXT_IMAGES, ChatMode, generate_reply
 from app.profile_demo.accounts import Account, require_account
 
@@ -48,12 +54,10 @@ class Exchange:
 
 @dataclass
 class Thread:
-    owner: Account
-    mode: ChatMode
     id: UUID = field(default_factory=uuid4)
     updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     exchanges: list[Exchange] = field(default_factory=list)
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    revision: int = 0
 
     def summary(self) -> ThreadSummary:
         title = "新对话"
@@ -76,33 +80,101 @@ class Thread:
         return ThreadView(**self.summary().model_dump(), messages=messages)
 
 
-threads: dict[UUID, Thread] = {}
+def read_material(data: dict) -> Material:
+    return Material(
+        name=data["name"], kind=data["kind"], text=data.get("text", ""), truncated=data.get("truncated", False),
+        images=tuple(EvidenceImage(image["label"], b64decode(image["jpeg"])) for image in data.get("images", [])),
+    )
 
 
-def find_thread(mode: ChatMode, thread_id: UUID, account: Account) -> Thread:
-    thread = threads.get(thread_id)
-    if thread is None or thread.owner is not account or thread.mode != mode:
-        raise HTTPException(404, "未找到这条对话，可能是服务已经重启。")
-    return thread
+def serialize_material(item: Material) -> dict:
+    return {
+        "name": item.name, "kind": item.kind, "text": item.text, "truncated": item.truncated,
+        "images": [{"label": image.label, "jpeg": b64encode(image.jpeg).decode("ascii")} for image in item.images],
+    }
+
+
+def find_thread(connection: Connection, mode: ChatMode, thread_id: UUID, user_id: UUID) -> Thread:
+    row = connection.execute(text("""
+        SELECT t.updated_at, t.revision, coalesce(messages.exchanges, '[]'::jsonb) AS exchanges
+        FROM learning_conversations t
+        LEFT JOIN LATERAL (
+            SELECT jsonb_agg(jsonb_build_object(
+                'id', u.request_id, 'question', u.content, 'answer', a.content, 'attachments', u.attachments
+            ) ORDER BY u.sequence_no) AS exchanges
+            FROM learning_messages u JOIN learning_messages a
+                ON a.conversation_id = u.conversation_id AND a.request_id = u.request_id AND a.role = 'assistant'
+            WHERE u.conversation_id = t.id AND u.role = 'user'
+        ) messages ON true
+        WHERE t.id = :id AND t.user_id = :user_id AND t.kind = :mode AND t.status = 'active'
+    """), {"id": thread_id, "user_id": user_id, "mode": mode}).one_or_none()
+    if row is None:
+        raise HTTPException(404, "未找到这条对话。")
+    return Thread(
+        id=thread_id, updated_at=row.updated_at, revision=row.revision,
+        exchanges=[
+            Exchange(UUID(item["id"]), item["question"], item["answer"], tuple(map(read_material, item["attachments"])))
+            for item in row.exchanges
+        ],
+    )
+
+
+def load_thread(mode: ChatMode, thread_id: UUID, user_id: UUID) -> Thread:
+    with database.get_engine().connect() as connection:
+        return find_thread(connection, mode, thread_id, user_id)
+
+
+def save_exchange(mode: ChatMode, user_id: UUID, thread: Thread, exchange: Exchange) -> ThreadView:
+    thread.exchanges.append(exchange)
+    with database.get_engine().begin() as connection:
+        updated_at = connection.scalar(text("""
+            UPDATE learning_conversations
+            SET title = :title, updated_at = now(), revision = revision + 1
+            WHERE id = :id AND user_id = :user_id AND kind = :mode AND status = 'active' AND revision = :revision
+            RETURNING updated_at
+        """), {"id": thread.id, "user_id": user_id, "mode": mode, "revision": thread.revision, "title": thread.summary().title})
+        if updated_at is None:
+            latest = find_thread(connection, mode, thread.id, user_id)
+            if any(item.id == exchange.id for item in latest.exchanges):
+                return latest.view()
+            raise HTTPException(409, "对话已更新，请刷新后重试。")
+        connection.execute(text("""
+            INSERT INTO learning_messages (conversation_id, request_id, role, content, attachments)
+            VALUES (:id, :request_id, 'user', :question, CAST(:attachments AS jsonb)),
+                   (:id, :request_id, 'assistant', :answer, '[]'::jsonb)
+        """), {
+            "id": thread.id, "request_id": exchange.id, "question": exchange.question, "answer": exchange.answer,
+            "attachments": dumps([serialize_material(item) for item in exchange.materials], ensure_ascii=False),
+        })
+        thread.updated_at = updated_at
+        return thread.view()
 
 
 @router.get("/{mode}/threads")
-async def list_threads(mode: ChatMode, account: SignedInAccount) -> list[ThreadSummary]:
-    owned = [thread.summary() for thread in threads.values()
-             if thread.owner is account and thread.mode == mode and thread.exchanges]
-    return sorted(owned, key=lambda thread: thread.updated_at, reverse=True)
+def list_threads(mode: ChatMode, account: SignedInAccount) -> list[ThreadSummary]:
+    with database.get_engine().connect() as connection:
+        rows = connection.execute(text("""
+            SELECT id, title, updated_at FROM learning_conversations
+            WHERE user_id = :user_id AND kind = :mode AND status = 'active'
+                AND EXISTS (SELECT 1 FROM learning_messages WHERE conversation_id = learning_conversations.id)
+            ORDER BY updated_at DESC, id
+        """), {"user_id": account.id, "mode": mode})
+        return [ThreadSummary(id=row.id, title=row.title, updated_at=row.updated_at) for row in rows]
 
 
 @router.post("/{mode}/threads", status_code=201)
-async def create_thread(mode: ChatMode, account: SignedInAccount) -> ThreadView:
-    thread = Thread(mode=mode, owner=account)
-    threads[thread.id] = thread
-    return thread.view()
+def create_thread(mode: ChatMode, account: SignedInAccount) -> ThreadView:
+    with database.get_engine().begin() as connection:
+        row = connection.execute(text("""
+            INSERT INTO learning_conversations (user_id, kind, title) VALUES (:user_id, :mode, '新对话')
+            RETURNING id, title, updated_at
+        """), {"user_id": account.id, "mode": mode}).one()
+    return ThreadView(id=row.id, title=row.title, updated_at=row.updated_at, messages=[])
 
 
 @router.get("/{mode}/threads/{thread_id}")
-async def read_thread(mode: ChatMode, thread_id: UUID, account: SignedInAccount) -> ThreadView:
-    return find_thread(mode, thread_id, account).view()
+def read_thread(mode: ChatMode, thread_id: UUID, account: SignedInAccount) -> ThreadView:
+    return load_thread(mode, thread_id, account.id).view()
 
 
 @router.post("/{mode}/threads/{thread_id}/turns")
@@ -114,7 +186,7 @@ async def send_turn(
     message: Annotated[str, Form(max_length=4000)] = "",
     files: Annotated[list[UploadFile] | None, File()] = None,
 ) -> ThreadView:
-    thread = find_thread(mode, thread_id, account)
+    thread = await run_in_threadpool(load_thread, mode, thread_id, account.id)
     message = message.strip()
     uploads = files or []
     if uploads and mode != "tutor":
@@ -124,23 +196,20 @@ async def send_turn(
     if len(uploads) > MAX_FILES:
         raise HTTPException(422, "每次最多上传 4 个文件。")
 
-    async with thread.lock:
-        if any(exchange.id == request_id for exchange in thread.exchanges):
-            return thread.view()
-        try:
-            materials = tuple([
-                await asyncio.to_thread(parse_material, upload.filename or "", await upload.read(MAX_FILE_BYTES + 1))
-                for upload in uploads
-            ])
-        except ValueError as error:
-            raise HTTPException(422, str(error)) from error
-        if sum(len(item.images) for item in materials) > MAX_CONTEXT_IMAGES:
-            raise HTTPException(422, "本条消息的图片与扫描页合计超过 4 张，请拆分后再发。")
-
-        history = [(item.question, item.answer) for item in thread.exchanges[-4:]]
-        prior = [material for item in reversed(thread.exchanges) for material in item.materials]
-        prompt = message or "请概述我本轮上传的资料，并指出可以从哪些问题开始学习。"
-        answer = await generate_reply(mode, prompt, history, [*materials, *prior])
-        thread.exchanges.append(Exchange(request_id, message, answer, materials))
-        thread.updated_at = datetime.now(UTC)
+    if any(exchange.id == request_id for exchange in thread.exchanges):
         return thread.view()
+    try:
+        materials = tuple([
+            await asyncio.to_thread(parse_material, upload.filename or "", await upload.read(MAX_FILE_BYTES + 1))
+            for upload in uploads
+        ])
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    if sum(len(item.images) for item in materials) > MAX_CONTEXT_IMAGES:
+        raise HTTPException(422, "本条消息的图片与扫描页合计超过 4 张，请拆分后再发。")
+
+    history = [(item.question, item.answer) for item in thread.exchanges[-4:]]
+    prior = [material for item in reversed(thread.exchanges) for material in item.materials]
+    prompt = message or "请概述我本轮上传的资料，并指出可以从哪些问题开始学习。"
+    answer = await generate_reply(mode, prompt, history, [*materials, *prior])
+    return await run_in_threadpool(save_exchange, mode, account.id, thread, Exchange(request_id, message, answer, materials))

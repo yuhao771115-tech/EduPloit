@@ -1,12 +1,13 @@
 import { Link } from "react-router";
 
 export const tutorPath = "/agents/course-tutor";
+export const presentationPath = "/agents/presentation";
 
 const agents = [
   { name: "课程辅导智能体", mark: "课", color: "indigo", path: tutorPath, description: "用对话理解课程内容，上传讲义、习题或课件。" },
   { name: "英语练习智能体", mark: "Aa", color: "teal" },
   { name: "算法练习智能体", mark: "{ }", color: "blue" },
-  { name: "PPT生成智能体", mark: "PPT", color: "amber" },
+  { name: "PPT生成智能体", mark: "PPT", color: "amber", path: presentationPath, description: "对话拟定大纲，编辑确认后生成并下载演示文稿。" },
   { name: "图片生成智能体", mark: "图", color: "rose" },
   { name: "视频生成智能体", mark: "▶", color: "violet" },
   { name: "自定义智能体", mark: "+", color: "slate" },

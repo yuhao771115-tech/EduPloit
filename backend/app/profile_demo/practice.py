@@ -1,16 +1,20 @@
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import text
 
+from app import database
 from app.profile_demo.accounts import Account, require_account
-from app.profile_demo.assessment import ScoredEvidence
+from app.profile_demo.assessment import Assessment, PlanStep, ScoredEvidence, evaluate
 
 
 router = APIRouter(prefix="/practice", tags=["learning-practice"])
 SignedInAccount = Annotated[Account, Depends(require_account)]
+RUBRIC_VERSION = "practice-v1"
 
 
 @dataclass(frozen=True)
@@ -56,23 +60,64 @@ def item_view(item_id: str, item: Item, selected: int | None) -> PracticeItem:
 
 
 @router.get("/items")
-async def list_items(account: SignedInAccount) -> list[PracticeItem]:
-    return [item_view(item_id, item, account.practice_answers.get(item_id)) for item_id, item in ITEMS.items()]
+def list_items(account: SignedInAccount) -> list[PracticeItem]:
+    with database.get_engine().connect() as connection:
+        rows = connection.execute(text("""
+            SELECT answer_payload ->> 'item_id' AS item_id, (answer_payload ->> 'option')::integer AS selected
+            FROM learning_attempts WHERE user_id = :user_id AND task_id IS NULL AND rubric_version = :rubric
+        """), {"user_id": account.id, "rubric": RUBRIC_VERSION})
+        answers = {row.item_id: row.selected for row in rows}
+    return [item_view(item_id, item, answers.get(item_id)) for item_id, item in ITEMS.items()]
 
 
 @router.post("/items/{item_id}/answer")
-async def submit_answer(item_id: str, answer: SubmittedAnswer, account: SignedInAccount) -> PracticeItem:
+def submit_answer(item_id: str, answer: SubmittedAnswer, account: SignedInAccount) -> PracticeItem:
     item = ITEMS.get(item_id)
     if item is None:
         raise HTTPException(404, "未找到这道练习。")
     if answer.option >= len(item.options):
         raise HTTPException(422, "请选择本题的有效选项。")
 
-    if item_id not in account.practice_answers:
-        account.practice_answers[item_id] = answer.option
-        account.evidence.append(ScoredEvidence(
-            source_id=f"practice-v1:{item_id}", axis="concept_understanding", skill=item.skill,
-            evaluated_at=datetime.now(UTC), earned=float(answer.option == item.correct), maximum=1,
-            first_independent_attempt=True,
-        ))
-    return item_view(item_id, item, account.practice_answers[item_id])
+    request_id = uuid5(NAMESPACE_URL, f"eduploit:{RUBRIC_VERSION}:{item_id}")
+    with database.get_engine().begin() as connection:
+        connection.execute(text("""
+            INSERT INTO learning_attempts (
+                user_id, request_id, answer_payload, score, maximum_score, skill_key,
+                rubric_version, assessment_axis, first_independent_attempt, evaluated_at
+            )
+            VALUES (
+                :user_id, :request_id, jsonb_build_object('item_id', CAST(:item AS text), 'option', CAST(:option AS integer)),
+                :score, 1, :skill, :rubric, 'concept_understanding', true, now()
+            )
+            ON CONFLICT (user_id, request_id) WHERE task_id IS NULL DO NOTHING
+        """), {
+            "user_id": account.id, "request_id": request_id, "item": item_id, "option": answer.option,
+            "score": int(answer.option == item.correct), "skill": item.skill, "rubric": RUBRIC_VERSION,
+        })
+        selected = connection.execute(text("""
+            SELECT (answer_payload ->> 'option')::integer
+            FROM learning_attempts WHERE user_id = :user_id AND request_id = :request_id AND task_id IS NULL
+        """), {"user_id": account.id, "request_id": request_id}).scalar_one()
+    return item_view(item_id, item, selected)
+
+
+def read_assessment(user_id: UUID) -> Assessment:
+    now = datetime.now(UTC)
+    with database.get_engine().connect() as connection:
+        attempts = connection.execute(text("""
+            SELECT id, assessment_axis, skill_key, evaluated_at, score, maximum_score,
+                   first_independent_attempt, first_passed_at
+            FROM learning_attempts WHERE user_id = :user_id AND assessment_axis IS NOT NULL
+                AND evaluated_at BETWEEN :since AND :now
+        """), {"user_id": user_id, "since": now - timedelta(days=30), "now": now})
+        evidence = [
+            ScoredEvidence(str(row.id), row.assessment_axis, row.skill_key, row.evaluated_at, row.score,
+                           row.maximum_score, row.first_independent_attempt, row.first_passed_at)
+            for row in attempts
+        ]
+        steps = connection.execute(text("""
+            SELECT id, due_at, completed_at FROM learning_plan_steps
+            WHERE user_id = :user_id AND confirmed_at IS NOT NULL AND due_at BETWEEN :since AND :now
+        """), {"user_id": user_id, "since": now - timedelta(days=14), "now": now})
+        plan = [PlanStep(str(row.id), row.due_at, row.completed_at) for row in steps]
+    return evaluate(evidence, plan, now)

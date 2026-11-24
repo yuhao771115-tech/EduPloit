@@ -10,9 +10,8 @@ from PIL import Image
 
 from app.learning_chat.attachments import parse_material
 from app.learning_chat.model import build_messages
-from app.learning_chat.router import threads
 from app.main import app
-from app.profile_demo.accounts import accounts, logins
+from postgres_support import use_postgres
 
 
 def office_package(entries: dict[str, str]) -> bytes:
@@ -68,9 +67,7 @@ class LearningChatTests(TestCase):
     base = "/api/profile-demo"
 
     def setUp(self) -> None:
-        for store in (accounts, logins, threads):
-            store.clear()
-            self.addCleanup(store.clear)
+        use_postgres(self)
         self.client = self.enterContext(TestClient(app))
         self.sign_in(self.client, "chat-student")
 

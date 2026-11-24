@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+from time import monotonic
 from typing import TypeVar
 from uuid import uuid4
 
@@ -163,7 +164,14 @@ def summarize_validation_errors(error: ValidationError) -> str:
     return ", ".join(issues)
 
 
-async def request_json(system_prompt: str, data: dict, output: type[Result], max_tokens: int) -> Result:
+async def request_json(
+    system_prompt: str,
+    data: dict,
+    output: type[Result],
+    max_tokens: int,
+    *,
+    timeout_seconds: float = 25,
+) -> Result:
     settings = get_settings()
     if not settings.dashscope_api_key or not settings.dashscope_api_key.get_secret_value().strip():
         raise HTTPException(503, "尚未配置百炼 API Key。请检查项目根目录的 .env，并重启后端。")
@@ -171,11 +179,12 @@ async def request_json(system_prompt: str, data: dict, output: type[Result], max
     schema = json.dumps(output.model_json_schema(), ensure_ascii=False)
     payload = json.dumps(data, ensure_ascii=False)
     correction = ""
+    started = monotonic()
     try:
         async with AsyncOpenAI(
             api_key=settings.dashscope_api_key.get_secret_value(),
             base_url=settings.dashscope_base_url,
-            timeout=25,
+            timeout=timeout_seconds,
             max_retries=0,
         ) as client:
             for attempt in range(1, 3):
@@ -206,6 +215,11 @@ async def request_json(system_prompt: str, data: dict, output: type[Result], max
                 )
                 correction = f"\n上一次输出未通过校验：{issues}。请根据原始回答按格式重新生成完整、简洁的 JSON 对象。"
     except APITimeoutError as error:
+        logger.warning(
+            "Qwen %s timed out: model=%s elapsed=%.1fs timeout=%ss transport=%s",
+            output.__name__, settings.dashscope_chat_model, monotonic() - started,
+            timeout_seconds, type(error.__cause__).__name__,
+        )
         raise HTTPException(504, "Qwen 响应超时。你可以重试这一轮。") from error
     except APIStatusError as error:
         logger.warning("Qwen returned status %s", error.status_code)

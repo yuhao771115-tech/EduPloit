@@ -1,0 +1,287 @@
+import { useEffect, useRef, useState } from "react";
+import type { FormEvent } from "react";
+import { Link } from "react-router";
+import { DemoApiError, demoRequest } from "./demoApi";
+import { isComplete, OutlineEditor } from "./PresentationOutlineEditor";
+import { PresentationPreview } from "./PresentationPreview";
+import type { Conversation, Deck, Outline, TextDraft, Workspace } from "./presentationTypes";
+
+const api = "/presentation";
+const threadsApi = api + "/threads";
+const examples = ["做一份面向大一学生的 7 页广度优先搜索课件。", "做一份 8 页的课程项目答辩 PPT。"];
+const dateFormat = new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const originLabel = { generated: "生成", manual: "手动修改", ai: "AI 修改" };
+
+type Task = "history" | "planning" | "revising" | "generating" | "saving";
+type ErrorArea = "history" | "chat" | "result";
+type MessageReply = { workspace: Workspace; open_outline: boolean };
+
+export function PresentationWorkspace({ active, onSessionExpired }: { active: boolean; onSessionExpired: () => void }) {
+  const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [message, setMessage] = useState("");
+  const [outline, setOutline] = useState<Outline | null>(null);
+  const [archivedDeck, setArchivedDeck] = useState<Deck | null>(null);
+  const [showPreview, setShowPreview] = useState(false);
+  const [slideIndex, setSlideIndex] = useState(0);
+  const [editing, setEditing] = useState<TextDraft | null>(null);
+  const [busy, setBusy] = useState<Task | null>(null);
+  const [error, setError] = useState<{ area: ErrorArea; text: string } | null>(null);
+  const inFlight = useRef(false);
+  const initialized = useRef(false);
+  const transcript = useRef<HTMLDivElement>(null);
+  const deck = archivedDeck ?? workspace?.deck;
+  const canRevise = showPreview && !!deck && !archivedDeck;
+  const locked = !!busy || !!editing;
+  const draftChanged = JSON.stringify(outline) !== JSON.stringify(workspace?.outline ?? null);
+  const validDraft = !!outline && isComplete(outline);
+  const messages = workspace?.messages;
+  const latestVersion = workspace?.latest_version;
+  const talking = busy === "planning" || busy === "revising";
+
+  useEffect(() => {
+    if (active && !initialized.current) {
+      initialized.current = true;
+      void loadHistory(true);
+    }
+  }, [active]);
+
+  useEffect(() => {
+    if (active && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
+  }, [active, messages, talking]);
+
+  async function run(task: Task, area: ErrorArea, action: () => Promise<void>) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(task);
+    setError(null);
+    try {
+      await action();
+    } catch (reason) {
+      if (reason instanceof DemoApiError && reason.status === 401) onSessionExpired();
+      else setError({ area, text: reason instanceof DemoApiError ? reason.message : "请求失败，请稍后重试。" });
+    } finally {
+      inFlight.current = false;
+      setBusy(null);
+    }
+  }
+
+  function accept(next: Workspace) {
+    setWorkspace(next);
+    setOutline(next.outline);
+    setArchivedDeck(null);
+    setConversations((history) => [
+      { id: next.id, title: next.title, updated_at: next.updated_at, latest_version: next.latest_version },
+      ...history.filter(({ id }) => id !== next.id),
+    ].sort((a, b) => b.updated_at.localeCompare(a.updated_at)));
+  }
+
+  function openWorkspace(next: Workspace) {
+    accept(next);
+    setShowPreview(!!next.deck && !next.draft_changed);
+    setSlideIndex(0);
+    setMessage("");
+    setEditing(null);
+  }
+
+  async function loadHistory(resume = false) {
+    await run("history", "history", async () => {
+      const found = await demoRequest<Conversation[]>(threadsApi);
+      setConversations(found);
+      if (resume && found[0]) openWorkspace(await demoRequest<Workspace>(`${threadsApi}/${found[0].id}`));
+    });
+  }
+
+  function newConversation() {
+    if (locked) return;
+    setWorkspace(null);
+    setArchivedDeck(null);
+    setOutline(null);
+    setSlideIndex(0);
+    setMessage("");
+    setShowPreview(false);
+    setHistoryOpen(false);
+    setError(null);
+  }
+
+  function selectConversation(id: string) {
+    if (locked) return;
+    void run("history", "history", async () => {
+      openWorkspace(await demoRequest<Workspace>(`${threadsApi}/${id}`));
+      setHistoryOpen(false);
+    });
+  }
+
+  function selectVersion(version: number) {
+    if (locked || !workspace) return;
+    const found = workspace.versions.find((item) => item.version === version);
+    if (!found) return;
+    if (version === latestVersion) {
+      setArchivedDeck(null);
+      setShowPreview(true);
+      setSlideIndex(0);
+      setError(null);
+      return;
+    }
+    void run("history", "result", async () => {
+      setArchivedDeck(await demoRequest<Deck>(`${api}/decks/${found.id}`));
+      setShowPreview(true);
+      setSlideIndex(0);
+    });
+  }
+
+  function send(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const text = message.trim();
+    if (!text || locked || archivedDeck) return;
+    if (!canRevise && outline && !validDraft) {
+      setError({ area: "chat", text: "请先补全大纲中的空白标题，或撤销这次编辑。" });
+      return;
+    }
+    void run(canRevise ? "revising" : "planning", "chat", async () => {
+      const current = workspace ?? await demoRequest<Workspace>(threadsApi, "POST");
+      if (!workspace) accept(current);
+      const reply = await demoRequest<MessageReply>(`${threadsApi}/${current.id}/messages`, "POST", {
+        revision: current.revision, message: text, mode: canRevise ? "revise" : "outline",
+        ...(canRevise ? { page: slideIndex + 1 } : { outline }),
+      });
+      accept(reply.workspace);
+      if (reply.open_outline) setShowPreview(false);
+      setMessage("");
+    });
+  }
+
+  function saveOutline() {
+    if (!workspace || !outline || !validDraft || locked) return;
+    void run("saving", "result", async () => {
+      accept(await demoRequest<Workspace>(`${threadsApi}/${workspace.id}/outline`, "PUT", { revision: workspace.revision, outline }));
+    });
+  }
+
+  function generate() {
+    if (!workspace || !outline || !validDraft || locked) return;
+    void run("generating", "result", async () => {
+      const updated = await demoRequest<Workspace>(`${threadsApi}/${workspace.id}/decks`, "POST", {
+        revision: workspace.revision, confirmed_outline: outline,
+      });
+      accept(updated);
+      setShowPreview(true);
+      setSlideIndex(0);
+    });
+  }
+
+  async function saveText() {
+    if (!workspace || !editing || archivedDeck) return;
+    await run("saving", "result", async () => {
+      accept(await demoRequest<Workspace>(`${threadsApi}/${workspace.id}/text`, "PUT", {
+        revision: workspace.revision, field: editing.field.key, value: editing.value.trim(),
+      }));
+      setEditing(null);
+    });
+  }
+
+  return (
+    <main className="workspace presentation-workspace">
+      <header className="presentation-header">
+        <h1>PPT生成智能体</h1>
+        <div className="presentation-tools">
+          <button className="secondary" type="button" disabled={locked} onClick={newConversation}>＋ 新对话</button>
+          <button className="secondary" type="button" disabled={locked} aria-expanded={historyOpen} aria-controls="ppt-history"
+            onClick={() => {
+              setHistoryOpen(!historyOpen);
+              if (!historyOpen) void loadHistory();
+            }}>历史记录</button>
+          <Link className="inline-link" to="/agents">返回智能体工具</Link>
+          {historyOpen && <aside className="card presentation-history" id="ppt-history" aria-label="PPT 历史记录">
+            {error?.area === "history" && <p className="error" role="alert">{error.text}</p>}
+            {!conversations.length && <p className="profile-muted">{busy === "history" ? "正在读取…" : "开始对话后，记录会出现在这里。"}</p>}
+            {conversations.map((item) => (
+              <button key={item.id} className="history-entry" type="button" disabled={locked}
+                aria-current={item.id === workspace?.id ? "true" : undefined} onClick={() => selectConversation(item.id)} title={item.title}>
+                <span>{item.title}</span>
+                <time dateTime={item.updated_at}>{dateFormat.format(new Date(item.updated_at))}</time>
+                <small>{item.latest_version ? `已生成 · 版本 ${item.latest_version}` : "大纲草稿"}</small>
+              </button>
+            ))}
+          </aside>}
+        </div>
+      </header>
+      <div className="presentation-layout">
+        <section className="card presentation-chat" aria-labelledby="presentation-chat-title">
+          <h2 id="presentation-chat-title">需求对话</h2>
+          <div className="presentation-transcript presentation-scroll" ref={transcript} role="region" aria-label="对话记录" tabIndex={0}>
+            {error?.area === "history" && !historyOpen && <p className="error" role="alert">{error.text}</p>}
+            {!messages?.length && <div className="presentation-empty">
+              <p>告诉我主题、听众和预计页数，我会先拟一份大纲。</p>
+              {examples.map((example) => <button type="button" className="secondary" key={example} disabled={locked}
+                onClick={() => setMessage(example)}>{example}</button>)}
+            </div>}
+            {messages?.map(({ role, content, version }, index) => (
+              <article className={`message ${role}-message`} key={index}>
+                <p className="speaker">{role === "user" ? "你" : "PPT生成智能体"}</p>
+                <p>{content}</p>
+                {version !== null && <button className="text-button" type="button" disabled={locked}
+                  onClick={() => selectVersion(version)}>查看版本 {version}</button>}
+              </article>
+            ))}
+            {talking && <p className="profile-muted" role="status">{canRevise ? "正在修改当前成稿…" : "正在安排大纲…"}</p>}
+          </div>
+          <form className="presentation-composer" onSubmit={send}>
+            {error?.area === "chat" && <p className="error" role="alert">{error.text}</p>}
+            <textarea aria-label="演示文稿需求或修改意见" rows={3} value={message} maxLength={2000} disabled={locked || !!archivedDeck}
+              placeholder={archivedDeck ? "返回最新版即可继续对话" : canRevise ? "例如：精简第 3 页的要点，保留最后的例子…" : "输入主题或大纲修改意见…"}
+              onChange={(event) => setMessage(event.target.value)} />
+            <button className="primary" type="submit" disabled={locked || !!archivedDeck || !message.trim()}>
+              {canRevise ? "发送修改要求" : "发送"}
+            </button>
+          </form>
+        </section>
+
+        <section className="card presentation-result" aria-labelledby="presentation-result-title">
+          <div className="presentation-result-header">
+            <h2 id="presentation-result-title">{showPreview ? "演示文稿预览" : "编辑大纲"}</h2>
+            {workspace?.deck && <div className="presentation-result-actions">
+              {showPreview && <select aria-label="成稿版本" value={deck?.version} disabled={locked}
+                onChange={(event) => selectVersion(Number(event.target.value))}>
+                {workspace.versions.map((item) => <option key={item.id} value={item.version}>
+                  {item.version === latestVersion ? `最新版 ${item.version}` : `版本 ${item.version}`} · {originLabel[item.origin]}
+                </option>)}
+              </select>}
+              <button className="secondary" type="button" disabled={locked || (!showPreview && draftChanged)} onClick={() => {
+                setShowPreview(!showPreview);
+                setArchivedDeck(null);
+                setSlideIndex(0);
+                setError(null);
+              }}>{showPreview ? "编辑大纲" : "查看成稿"}</button>
+            </div>}
+          </div>
+          <div className="presentation-scroll" key={showPreview ? "preview" : "outline"} role="region"
+            aria-label={showPreview ? "演示文稿内容" : "大纲内容"} tabIndex={0}>
+            {showPreview && deck ? (
+              <PresentationPreview deck={deck} index={Math.min(slideIndex, deck.slides.length - 1)} setIndex={setSlideIndex}
+                editable={!archivedDeck} editing={editing} setEditing={setEditing} busy={!!busy} onSave={saveText} />
+            ) : outline ? (
+              <OutlineEditor outline={outline} busy={!!busy} update={setOutline} />
+            ) : <p className="profile-muted">发送需求后，目录和各部分的大标题、小标题会显示在这里。</p>}
+          </div>
+          {((!showPreview && outline) || error?.area === "result" || archivedDeck) && <div className="presentation-result-footer">
+            {error?.area === "result" && <p className="error" role="alert">{error.text}</p>}
+            {archivedDeck && latestVersion != null && <p className="profile-muted presentation-archived-note">正在查看历史版本。<button
+              type="button" className="text-button" disabled={locked} onClick={() => selectVersion(latestVersion)}>返回最新版</button></p>}
+            {!showPreview && outline && <div className="outline-confirm">
+              <span className="profile-muted">{outline.sections.reduce((count, section) => count + section.topics.length, 2)} 页，含封面和目录</span>
+              {draftChanged && <div className="presentation-result-actions">
+                <button type="button" className="text-button" disabled={locked} onClick={() => setOutline(workspace?.outline ?? null)}>撤销编辑</button>
+                <button type="button" className="secondary" disabled={locked || !validDraft} onClick={saveOutline}>保存大纲</button>
+              </div>}
+              <button type="button" className="primary" disabled={locked || !validDraft} onClick={generate}>
+                {busy === "generating" ? "正在生成 PPT…" : "确认大纲并生成 PPT"}
+              </button>
+            </div>}
+          </div>}
+        </section>
+      </div>
+    </main>
+  );
+}

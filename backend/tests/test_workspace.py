@@ -4,55 +4,61 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from app.main import app
-from app.profile_demo.accounts import accounts, logins
+from app.profile_demo.accounts import COOKIE_NAME
 from app.profile_demo.assessment import PlanStep, ScoredEvidence, evaluate
 from app.profile_demo.models import Option, ProfileResult, Question
-from app.profile_demo.router import interviews
+from postgres_support import use_postgres
 
 
 class WorkspaceTests(TestCase):
+    def setUp(self) -> None:
+        self.engine = use_postgres(self)
+
     def test_remember_login_expires_at_three_days(self) -> None:
-        for store in (accounts, logins):
-            store.clear()
-            self.addCleanup(store.clear)
         client = self.enterContext(TestClient(app))
+        stale_client = self.enterContext(TestClient(app))
         api = "/api/profile-demo"
         credentials = {"username": "remember-test", "password": "test-only-password"}
         self.assertEqual(client.post(api + "/register", json=credentials).status_code, 204)
 
-        origin = 34.0
-        with patch("app.profile_demo.accounts.monotonic", return_value=origin) as clock:
-            regular = client.post(api + "/login", json=credentials)
-            self.assertEqual(regular.status_code, 204)
-            self.assertIn("Max-Age=28800", regular.headers["set-cookie"])
+        regular = client.post(api + "/login", json=credentials)
+        self.assertEqual(regular.status_code, 204)
+        self.assertIn("Max-Age=28800", regular.headers["set-cookie"])
+        stale_client.cookies.set(COOKIE_NAME, client.cookies.get(COOKIE_NAME), path=api)
 
-            remembered = client.post(api + "/login", json={**credentials, "remember_login": True})
-            self.assertEqual(remembered.status_code, 204)
-            cookie = remembered.headers["set-cookie"]
-            self.assertIn("Max-Age=259200", cookie)
-            self.assertIn("HttpOnly", cookie)
-            self.assertNotIn(credentials["password"], cookie)
-            self.assertEqual(len(logins), 1)
+        remembered = client.post(api + "/login", json={**credentials, "remember_login": True})
+        self.assertEqual(remembered.status_code, 204)
+        cookie = remembered.headers["set-cookie"]
+        self.assertIn("Max-Age=259200", cookie)
+        self.assertIn("HttpOnly", cookie)
+        self.assertNotIn(credentials["password"], cookie)
+        self.assertEqual(stale_client.get(api + "/me").status_code, 401)
+        self.assertEqual(client.get(api + "/me").status_code, 200)
 
-            clock.return_value = origin + 259199
-            self.assertEqual(client.get(api + "/me").status_code, 200)
-            clock.return_value = origin + 259200
-            self.assertEqual(client.get(api + "/me").status_code, 401)
-            self.assertEqual(logins, {})
+        with self.engine.begin() as connection:
+            session = connection.execute(text("""
+                SELECT token_hash, extract(epoch FROM expires_at - created_at) AS lifetime
+                FROM auth_sessions WHERE revoked_at IS NULL
+            """)).one()
+            self.assertEqual(session.lifetime, 259200)
+            self.assertNotEqual(session.token_hash, client.cookies.get(COOKIE_NAME))
+            connection.execute(text("""
+                UPDATE auth_sessions SET created_at = now() - interval '4 days', expires_at = now() - interval '1 second'
+                WHERE revoked_at IS NULL
+            """))
+        self.assertEqual(client.get(api + "/me").status_code, 401)
 
     def test_onboarding_resumes_and_completed_profile_is_private_to_the_account(self) -> None:
-        for store in (accounts, logins, interviews):
-            store.clear()
-            self.addCleanup(store.clear)
         client = self.enterContext(TestClient(app))
         visitor = self.enterContext(TestClient(app))
         api = "/api/profile-demo"
         credentials = {"username": "student-01", "password": "testing-only"}
         self.assertEqual(client.get(api + "/me").status_code, 401)
         self.assertEqual(client.post(api + "/register", json=credentials).status_code, 204)
-        self.assertEqual(client.post(api + "/register", json=credentials).status_code, 409)
+        self.assertEqual(client.post(api + "/register", json={**credentials, "username": "STUDENT-01"}).status_code, 409)
         self.assertEqual(client.post(api + "/login", json={**credentials, "password": "wrong-password"}).status_code, 401)
         login = client.post(api + "/login", json=credentials)
         self.assertEqual(login.status_code, 204)
@@ -64,8 +70,9 @@ class WorkspaceTests(TestCase):
             options=[Option(id="1", label="软件工程")], multiple=False,
         )
         profile = ProfileResult.model_validate({"academic_background": {"major": "软件工程"}})
+        follow_up = question.model_copy(update={"id": uuid4(), "dimension": "learning_goals", "prompt": "最近想学什么？"})
         with (
-            patch("app.profile_demo.router.next_question", side_effect=[question, None]) as next_turn,
+            patch("app.profile_demo.router.next_question", side_effect=[question, follow_up, None]) as next_turn,
             patch("app.profile_demo.router.generate_profile", return_value=profile),
         ):
             started = client.post(api + "/onboarding").json()
@@ -82,15 +89,29 @@ class WorkspaceTests(TestCase):
             self.assertIsNone(visitor.get(api + "/me").json()["interview"])
             self.assertEqual(visitor.post(session_path + "/finish").status_code, 404)
 
-            response = client.post(session_path + "/answers", json={"question_id": str(question.id), "option_ids": ["1"]})
+            draft = client.post(session_path + "/answers", json={"question_id": str(question.id), "option_ids": ["1"]})
+            self.assertEqual(draft.status_code, 200, draft.text)
+            self.assertEqual(client.get(api + "/me").json()["interview"], draft.json())
+            self.assertEqual(client.post(session_path + "/answers", json={"question_id": str(question.id), "option_ids": ["1"]}).status_code, 409)
+            response = client.post(session_path + "/answers", json={"question_id": str(follow_up.id), "text": "想学数据库"})
             self.assertEqual(response.status_code, 200, response.text)
             completed = response.json()
             self.assertIsNotNone(completed["profile"])
             self.assertEqual(client.post(api + "/onboarding").json(), completed)
+            edited = client.put(session_path + "/profile/academic-background", json={"major": "软件工程", "year": "大三"})
+            self.assertEqual(edited.status_code, 200, edited.text)
+            pref = client.put(session_path + "/profile/feedback-preference", json={"preference": "hint_first"})
+            self.assertEqual(pref.status_code, 200, pref.text)
             self.assertEqual(client.post(api + "/logout").status_code, 204)
             self.assertEqual(client.post(api + "/login", json=credentials).status_code, 204)
-            self.assertEqual(client.get(api + "/me").json()["interview"], completed)
-            self.assertEqual(next_turn.await_count, 2)
+            self.assertEqual(client.get(api + "/me").json()["interview"], pref.json())
+            self.assertEqual(pref.json()["profile"]["academic_background"]["year"], "大三")
+            self.assertEqual(pref.json()["profile"]["feedback_preference"], "hint_first")
+            self.assertEqual(next_turn.await_count, 3)
+
+        with self.engine.connect() as connection:
+            self.assertEqual(connection.scalar(text("SELECT count(*) FROM profile_versions")), 3)
+            self.assertEqual(connection.scalar(text("SELECT count(*) FROM profile_answers")), 2)
 
         axes = client.get(api + "/assessment").json()["axes"]
         self.assertEqual(len(axes), 6)

@@ -4,9 +4,10 @@ import { Link, Navigate, NavLink, useLocation, useNavigate } from "react-router"
 import { assistantName, DemoApiError, demoRequest } from "./demoApi";
 import type { DemoAccount, Interview, Question } from "./demoApi";
 import { ProfilePage } from "./ProfilePage";
-import type { AcademicBackground, InterviewAnswers } from "./ProfilePage";
-import { AgentToolsPage, tutorPath } from "./WorkspacePages";
+import type { AcademicBackground, FeedbackPreference, InterviewAnswers } from "./ProfilePage";
+import { AgentToolsPage, presentationPath, tutorPath } from "./WorkspacePages";
 import { ChatWorkspace } from "./ChatWorkspace";
+import { PresentationAgent } from "./PresentationAgent";
 
 const sections = [
   { path: "/profile", label: "个人信息", mark: "◉" },
@@ -129,9 +130,16 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
     });
   }
 
+  async function saveFeedback(preference: FeedbackPreference | null) {
+    if (!session) return false;
+    return run("正在保存反馈偏好…", async () => {
+      setSession(await demoRequest<Interview>(`/sessions/${session.id}/profile/feedback-preference`, "PUT", { preference }));
+    });
+  }
+
   const isOnboarding = pathname === "/onboarding";
   if (!profile && !isOnboarding) return <Navigate replace to="/onboarding" />;
-  if (profile && !isOnboarding && pathname !== tutorPath && !sections.some(({ path }) => path === pathname)) {
+  if (profile && !isOnboarding && pathname !== tutorPath && pathname !== presentationPath && !sections.some(({ path }) => path === pathname)) {
     return <Navigate replace to="/profile" />;
   }
 
@@ -159,6 +167,7 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
       {pathname === "/learning" && <ChatWorkspace key="study" mode="study" onSessionExpired={onSessionExpired} />}
       {pathname === tutorPath && <ChatWorkspace key="tutor" mode="tutor" onSessionExpired={onSessionExpired} />}
       {pathname === "/agents" && <AgentToolsPage />}
+      {profile && <div hidden={pathname !== presentationPath}><PresentationAgent onSessionExpired={onSessionExpired} /></div>}
       {profile && showingProfile && (
         <ProfilePage
           key={session?.id}
@@ -167,6 +176,7 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
           error={error}
           busy={Boolean(busy)}
           onSaveBackground={saveBackground}
+          onSaveFeedback={saveFeedback}
         />
       )}
       {isOnboarding && <main className="workspace">
