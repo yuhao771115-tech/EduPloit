@@ -1,0 +1,128 @@
+from io import BytesIO
+from unittest import TestCase
+from unittest.mock import patch
+from uuid import uuid4
+from zipfile import ZipFile
+
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app.learning_chat.attachments import parse_material
+from app.learning_chat.model import build_messages
+from app.learning_chat.router import threads
+from app.main import app
+from app.profile_demo.accounts import accounts, logins
+
+
+def office_package(entries: dict[str, str]) -> bytes:
+    stream = BytesIO()
+    with ZipFile(stream, "w") as archive:
+        for name, xml in entries.items():
+            archive.writestr(name, xml)
+    return stream.getvalue()
+
+
+def word_material() -> bytes:
+    return office_package({"word/document.xml": (
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '<w:body><w:p><w:r><w:t>FIFO 队列</w:t></w:r></w:p></w:body></w:document>'
+    )})
+
+
+class MaterialTests(TestCase):
+    def test_extracts_docx_and_pptx_text_and_builds_vision_context_for_images_and_scans(self) -> None:
+        presentation = office_package({
+            "ppt/presentation.xml": '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+                                    'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                                    '<p:sldIdLst><p:sldId r:id="rId1"/></p:sldIdLst></p:presentation>',
+            "ppt/_rels/presentation.xml.rels": '<Relationships><Relationship Id="rId1" Type="example/slide" '
+                                               'Target="slides/slide3.xml"/></Relationships>',
+            "ppt/slides/slide3.xml": '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+                                     'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                                     '<a:p><a:r><a:t>图的广度优先遍历</a:t></a:r></a:p></p:sld>',
+        })
+        with Image.new("RGB", (80, 80), "white") as image:
+            photo, scan = BytesIO(), BytesIO()
+            image.save(photo, "PNG")
+            image.save(scan, "PDF")
+        word = parse_material("讲义.docx", word_material())
+        slide = parse_material("课件.pptx", presentation)
+        picture = parse_material("图.png", photo.getvalue())
+        scanned = parse_material("扫描件.pdf", scan.getvalue())
+        self.assertEqual(word.text, "FIFO 队列")
+        self.assertIn("[第 1 张幻灯片]\n图的广度优先遍历", slide.text)
+        self.assertEqual(scanned.images[0].label, "第 1 页")
+
+        messages, vision = build_messages("tutor", "讲义写了什么？", [("上次问题", "上次回答")], [word, slide, picture, scanned])
+        self.assertTrue(vision)
+        self.assertEqual(messages[2]["content"], "上次回答")
+        parts = messages[-1]["content"]
+        self.assertIn("图的广度优先遍历", parts[0]["text"])
+        self.assertEqual(sum(part["type"] == "image_url" for part in parts), 2)
+        with self.assertRaises(ValueError):
+            parse_material("wrong.pdf", b"not a PDF")
+
+
+class LearningChatTests(TestCase):
+    base = "/api/profile-demo"
+
+    def setUp(self) -> None:
+        for store in (accounts, logins, threads):
+            store.clear()
+            self.addCleanup(store.clear)
+        self.client = self.enterContext(TestClient(app))
+        self.sign_in(self.client, "chat-student")
+
+    def sign_in(self, client: TestClient, username: str) -> None:
+        credentials = {"username": username, "password": "temporary-check"}
+        self.assertEqual(client.post(self.base + "/register", json=credentials).status_code, 204)
+        self.assertEqual(client.post(self.base + "/login", json=credentials).status_code, 204)
+
+    def test_history_keeps_successful_turns_and_previous_material_is_available_for_followups(self) -> None:
+        url = self.base + "/chat/tutor/threads"
+        created = self.client.post(url)
+        self.assertEqual(created.status_code, 201)
+        thread_url = url + "/" + created.json()["id"]
+        payload = {"request_id": str(uuid4()), "message": "这个讲义在说明什么？"}
+        first_data = [("files", ("reference.docx", word_material(), "application/octet-stream"))]
+
+        with patch("app.learning_chat.router.generate_reply", side_effect=[
+            HTTPException(504, "超时"), "讲义介绍了先进先出队列。", "队列按先入先出的顺序取出元素。",
+        ]) as generate:
+            response = self.client.post(thread_url + "/turns", data=payload, files=first_data)
+            self.assertEqual(response.status_code, 504)
+            self.assertEqual(self.client.get(url).json(), [])
+            response = self.client.post(thread_url + "/turns", data=payload, files=first_data)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(self.client.post(thread_url + "/turns", data=payload, files=first_data).json(), response.json())
+            self.assertEqual(generate.await_count, 2)
+            followup = {"request_id": str(uuid4()), "message": "继续讲解"}
+            self.assertEqual(self.client.post(thread_url + "/turns", data=followup).status_code, 200)
+            self.assertEqual(generate.await_args.args[2][0][0], payload["message"])
+            self.assertEqual(generate.await_args.args[3][0].text, "FIFO 队列")
+
+        history = self.client.get(thread_url).json()["messages"]
+        self.assertEqual(len(history), 4)
+        self.assertEqual(history[0]["attachments"][0]["name"], "reference.docx")
+        self.assertEqual(self.client.get(url).json()[0]["title"], payload["message"])
+        self.assertEqual(self.client.get(self.base + "/chat/study/threads").json(), [])
+        stranger = self.enterContext(TestClient(app))
+        self.assertEqual(stranger.get(thread_url).status_code, 401)
+        self.sign_in(stranger, "other-student")
+        self.assertEqual(stranger.get(thread_url).status_code, 404)
+        self.assertEqual(stranger.get(url).json(), [])
+
+    def test_practice_generates_basis_from_graded_single_attempts(self) -> None:
+        url = self.base + "/practice/items"
+        self.assertTrue(all(item["correct"] is None for item in self.client.get(url).json()))
+        for item, option in [("ds-bfs", 1), ("ds-dfs", 2), ("ds-stack", 1)]:
+            self.assertEqual(self.client.post(f"{url}/{item}/answer", json={"option": option}).status_code, 200)
+        repeat = self.client.post(f"{url}/ds-stack/answer", json={"option": 0})
+        self.assertEqual(repeat.json()["selected"], 1)
+        assessment = self.client.get(self.base + "/assessment").json()
+        self.assertEqual(assessment["rule_version"], 2)
+        concept = assessment["axes"][0]
+        self.assertEqual((concept["score"], concept["samples"]), (59, 3))
+        self.assertAlmostEqual(sum(skill["weight"] for skill in concept["skills"]), 1)
+        self.assertTrue(all(axis["status"] == "pending" for axis in assessment["axes"][1:]))

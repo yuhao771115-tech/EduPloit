@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     dashscope_api_key: SecretStr | None = None
     dashscope_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     dashscope_chat_model: str = "qwen-plus"
+    dashscope_vision_model: str = "qwen3-vl-plus"
     dashscope_embedding_model: str = "text-embedding-v4"
     dashscope_embedding_dimensions: int = 1024
 

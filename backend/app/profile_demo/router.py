@@ -1,9 +1,13 @@
 import asyncio
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
+from app.profile_demo.accounts import Account, current_account, require_account, router as account_router
+from app.profile_demo.assessment import Assessment, evaluate
 from app.profile_demo.models import (
     INTERVIEW_DIMENSIONS,
     AcademicBackground,
@@ -11,18 +15,25 @@ from app.profile_demo.models import (
     InterviewView,
     ProfileResult,
     Question,
+    Shape,
     Turn,
 )
 from app.profile_demo.qwen import generate_profile, next_question
+from app.profile_demo.practice import router as practice_router
 
 
 router = APIRouter(prefix="/api/profile-demo", tags=["profile-demo"])
+router.include_router(account_router)
+router.include_router(practice_router)
 MAX_TURNS = len(INTERVIEW_DIMENSIONS)
+OptionalAccount = Annotated[Account | None, Depends(current_account)]
+SignedInAccount = Annotated[Account, Depends(require_account)]
 
 
 @dataclass
 class Interview:
     question: Question
+    owner: Account | None = None
     id: UUID = field(default_factory=uuid4)
     history: list[Turn] = field(default_factory=list)
     profile: ProfileResult | None = None
@@ -41,10 +52,26 @@ class Interview:
 interviews: dict[UUID, Interview] = {}
 
 
-def get_interview(session_id: UUID) -> Interview:
+class AccountView(Shape):
+    username: str
+    interview: InterviewView | None
+
+
+@router.get("/me")
+async def account_view(account: SignedInAccount) -> AccountView:
+    interview = interviews.get(account.interview_id) if account.interview_id else None
+    return AccountView(username=account.username, interview=interview.view() if interview else None)
+
+
+@router.get("/assessment")
+async def learning_assessment(account: SignedInAccount) -> Assessment:
+    return evaluate(account.evidence, account.plan_steps, datetime.now(UTC))
+
+
+def get_interview(session_id: UUID, account: Account | None) -> Interview:
     interview = interviews.get(session_id)
-    if interview is None:
-        raise HTTPException(404, "建档会话已失效，请重新测试。")
+    if interview is None or interview.owner is not account:
+        raise HTTPException(404, "未找到建档会话，请刷新页面后重试。")
     return interview
 
 
@@ -64,24 +91,40 @@ def make_turn(question: Question, request: AnswerRequest) -> Turn:
     return Turn(question=question, selected=selected, text=text, skipped=False)
 
 
-@router.post("/sessions", status_code=201)
-async def start_interview() -> InterviewView:
+async def create_interview(owner: Account | None = None) -> Interview:
     question = await next_question([], MAX_TURNS)
     if question is None:
         raise HTTPException(502, "Qwen 未生成开场问题，请重试。")
-    interview = Interview(question=question)
+    interview = Interview(question=question, owner=owner)
     interviews[interview.id] = interview
-    return interview.view()
+    return interview
+
+
+@router.post("/sessions", status_code=201)
+async def start_interview() -> InterviewView:
+    return (await create_interview()).view()
+
+
+@router.post("/onboarding")
+async def start_onboarding(account: SignedInAccount) -> InterviewView:
+    async with account.lock:
+        if account.interview_id is not None:
+            return get_interview(account.interview_id, account).view()
+        interview = await create_interview(account)
+        account.interview_id = interview.id
+        return interview.view()
 
 
 @router.delete("/sessions/{session_id}", status_code=204)
 async def discard_interview(session_id: UUID) -> None:
-    interviews.pop(session_id, None)
+    interview = interviews.get(session_id)
+    if interview is not None and interview.owner is None:
+        interviews.pop(session_id)
 
 
 @router.post("/sessions/{session_id}/answers")
-async def answer(session_id: UUID, request: AnswerRequest) -> InterviewView:
-    interview = get_interview(session_id)
+async def answer(session_id: UUID, request: AnswerRequest, account: OptionalAccount) -> InterviewView:
+    interview = get_interview(session_id, account)
     async with interview.lock:
         if interview.profile is not None or interview.question.id != request.question_id:
             raise HTTPException(409, "题目已更新，请继续当前对话。")
@@ -98,8 +141,8 @@ async def answer(session_id: UUID, request: AnswerRequest) -> InterviewView:
 
 
 @router.post("/sessions/{session_id}/finish")
-async def finish_interview(session_id: UUID) -> InterviewView:
-    interview = get_interview(session_id)
+async def finish_interview(session_id: UUID, account: OptionalAccount) -> InterviewView:
+    interview = get_interview(session_id, account)
     async with interview.lock:
         if interview.profile is None:
             if not interview.history:
@@ -109,8 +152,8 @@ async def finish_interview(session_id: UUID) -> InterviewView:
 
 
 @router.put("/sessions/{session_id}/profile/academic-background")
-async def update_academic_background(session_id: UUID, background: AcademicBackground) -> InterviewView:
-    interview = get_interview(session_id)
+async def update_academic_background(session_id: UUID, background: AcademicBackground, account: OptionalAccount) -> InterviewView:
+    interview = get_interview(session_id, account)
     async with interview.lock:
         if interview.profile is None:
             raise HTTPException(409, "请先完成建档，再修改学业背景。")

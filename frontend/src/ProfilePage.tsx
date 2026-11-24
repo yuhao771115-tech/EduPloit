@@ -1,5 +1,7 @@
 import { useState } from "react";
 import type { FormEvent, ReactNode } from "react";
+import { Link } from "react-router";
+import { LearningAssessment } from "./LearningAssessment";
 
 type NullableText = string | null;
 type SelfReportedLevel = "entry" | "basic" | "proficient" | "advanced";
@@ -249,13 +251,14 @@ export function ProfilePage({ profile, answers, answeredTurns, error, busy, onSa
       <header className="profile-hero">
         <div>
           {identity && <p className="profile-identity">{identity}</p>}
-          <h1>我的学习画像</h1>
+          <h1>个人信息</h1>
           <p className="profile-description">知识基础、近期目标和学习困难会随你的学习更新。</p>
         </div>
         <nav className="profile-nav" aria-label="画像页面导航">
           <a href="#learning-status">学习状态</a>
           <a href="#profile-dimensions">画像详情</a>
           <a href="#profile-export">导出画像</a>
+          <Link to="/onboarding">建档对话</Link>
         </nav>
       </header>
       {error && <p className="error" role="alert">{error}</p>}
@@ -279,6 +282,7 @@ export function ProfilePage({ profile, answers, answeredTurns, error, busy, onSa
             <p className="profile-muted">学习任务、练习和进度将在这里汇总。</p>
           </article>
         </div>
+        <LearningAssessment />
       </section>
 
       <section id="profile-dimensions" className="profile-section" aria-labelledby="dimensions-title">

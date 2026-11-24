@@ -8,12 +8,14 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.database import get_engine
+from app.learning_chat.router import router as learning_chat_router
 from app.profile_demo.router import router as profile_demo_router
 from app.settings import get_settings
 
 
 app = FastAPI(title="EduPloit API")
 app.include_router(profile_demo_router)
+app.include_router(learning_chat_router)
 redis_client = Redis.from_url(
     get_settings().redis_url,
     socket_connect_timeout=2,

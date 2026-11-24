@@ -1,43 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
+import { Link, Navigate, NavLink, useLocation, useNavigate } from "react-router";
+import { assistantName, DemoApiError, demoRequest } from "./demoApi";
+import type { DemoAccount, Interview, Question } from "./demoApi";
 import { ProfilePage } from "./ProfilePage";
-import type { AcademicBackground, InterviewAnswers, InterviewProfile, ProfileDimension } from "./ProfilePage";
+import type { AcademicBackground, InterviewAnswers } from "./ProfilePage";
+import { AgentToolsPage, tutorPath } from "./WorkspacePages";
+import { ChatWorkspace } from "./ChatWorkspace";
 
-type Question = {
-  id: string;
-  dimension: ProfileDimension;
-  message: string;
-  prompt: string;
-  options: { id: string; label: string }[];
-  multiple: boolean;
-};
-type Turn = { question: Question; selected: string[]; text: string; skipped: boolean };
-type Session = {
-  id: string;
-  question: Question | null;
-  history: Turn[];
-  max_turns: number;
-  profile: InterviewProfile | null;
-};
-
-const api = "/api/profile-demo/sessions";
-const assistantName = "AI学业助手";
-
-async function requestSession(path: string, body?: object, method = "POST"): Promise<Session> {
-  const response = await fetch(path, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const data = await response.json().catch(() => null);
-  if (!response.ok || !data) {
-    const detail = typeof data?.detail === "string"
-      ? data.detail.replace(/\bQwen\b/gi, assistantName).replaceAll("百炼", "模型服务")
-      : "服务暂不可用，请检查后端并重试。";
-    throw new Error(detail);
-  }
-  return data;
-}
+const sections = [
+  { path: "/profile", label: "个人信息", mark: "◉" },
+  { path: "/learning", label: "课程学习", mark: "▤" },
+  { path: "/agents", label: "智能体工具", mark: "◇" },
+];
 
 function AssistantTurn({ question }: { question: Question }) {
   return (
@@ -49,19 +24,24 @@ function AssistantTurn({ question }: { question: Question }) {
   );
 }
 
-export function ProfileDemo() {
-  const [session, setSession] = useState<Session | null>(null);
+export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
+  account: DemoAccount;
+  onSignOut: () => Promise<void>;
+  onSessionExpired: () => void;
+}) {
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const [session, setSession] = useState(account.interview);
   const [selected, setSelected] = useState<string[]>([]);
   const [answer, setAnswer] = useState("");
   const [busy, setBusy] = useState("");
   const busyRef = useRef(false);
-  const transcriptEnd = useRef<HTMLDivElement>(null);
+  const transcript = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
-  const [showInterview, setShowInterview] = useState(false);
 
   const question = session?.question;
   const profile = session?.profile;
-  const showingProfile = Boolean(profile && !showInterview);
+  const showingProfile = Boolean(profile && pathname === "/profile");
   const answeredTurns = session?.history.filter((turn) => !turn.skipped).length ?? 0;
   const answers: InterviewAnswers = {};
   for (const { question: turnQuestion, skipped } of session?.history ?? []) {
@@ -69,12 +49,12 @@ export function ProfileDemo() {
   }
 
   useEffect(() => {
-    if (showingProfile) window.scrollTo(0, 0);
-  }, [showingProfile]);
+    window.scrollTo(0, 0);
+  }, [pathname]);
 
   useEffect(() => {
-    if (!showingProfile) transcriptEnd.current?.scrollIntoView({ block: "nearest" });
-  }, [session, showingProfile]);
+    if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
+  }, [session, pathname]);
 
   function clearInput() {
     setSelected([]);
@@ -90,6 +70,7 @@ export function ProfileDemo() {
       await action();
       return true;
     } catch (reason) {
+      if (reason instanceof DemoApiError && reason.status === 401) onSessionExpired();
       setError(reason instanceof Error ? reason.message : "请求未完成，请重试。");
       return false;
     } finally {
@@ -100,24 +81,25 @@ export function ProfileDemo() {
 
   function start() {
     void run("正在生成开场问题…", async () => {
-      const previous = session?.id;
-      setSession(await requestSession(api));
-      clearInput();
-      setShowInterview(false);
-      if (previous) void fetch(api + "/" + previous, { method: "DELETE" }).catch(() => undefined);
+      receiveInterview(await demoRequest<Interview>("/onboarding", "POST"));
     });
+  }
+
+  function receiveInterview(updated: Interview) {
+    setSession(updated);
+    clearInput();
+    if (updated.profile) navigate("/profile", { replace: true });
   }
 
   function send(skip = false) {
     if (!question || !session) return;
     void run("正在处理这一轮…", async () => {
-      setSession(await requestSession(api + "/" + session.id + "/answers", {
+      receiveInterview(await demoRequest<Interview>(`/sessions/${session.id}/answers`, "POST", {
         question_id: question.id,
         option_ids: skip ? [] : selected,
         text: skip ? "" : answer.trim(),
         skip,
       }));
-      clearInput();
     });
   }
 
@@ -136,37 +118,48 @@ export function ProfileDemo() {
   function finish() {
     if (!session) return;
     void run("正在生成学习画像…", async () => {
-      setSession(await requestSession(api + "/" + session.id + "/finish"));
-      clearInput();
+      receiveInterview(await demoRequest<Interview>(`/sessions/${session.id}/finish`, "POST"));
     });
   }
 
   async function saveBackground(background: AcademicBackground) {
     if (!session) return false;
     return run("正在保存学业背景…", async () => {
-      const updated = await requestSession(api + "/" + session.id + "/profile/academic-background", background, "PUT");
-      setSession(updated);
+      setSession(await demoRequest<Interview>(`/sessions/${session.id}/profile/academic-background`, "PUT", background));
     });
   }
 
+  const isOnboarding = pathname === "/onboarding";
+  if (!profile && !isOnboarding) return <Navigate replace to="/onboarding" />;
+  if (profile && !isOnboarding && pathname !== tutorPath && !sections.some(({ path }) => path === pathname)) {
+    return <Navigate replace to="/profile" />;
+  }
+
   return (
-    <>
-      <header className="topbar">
+    <div className="app-shell">
+      <aside className="workspace-sidebar">
         <div className="brand"><span className="mark" aria-hidden="true">E</span> EduPloit</div>
-        {session && (
-          <div className="topbar-actions">
-            {profile && (
-              <button type="button" className="secondary" onClick={() => setShowInterview(!showInterview)} disabled={!!busy}>
-                {showingProfile ? "查看建档对话" : "查看画像"}
-              </button>
-            )}
-            <button type="button" className="secondary" onClick={start} disabled={!!busy}>
-              {profile && busy ? busy : "重新测试"}
-            </button>
-          </div>
-        )}
-      </header>
-      {profile && showingProfile ? (
+        <nav className="workspace-nav" aria-label="主导航">
+          {sections.map(({ path, label, mark }) => profile ? (
+            <NavLink key={path} to={path} className={`workspace-link${isOnboarding && path === "/profile" ? " active" : ""}`}>
+              <span aria-hidden="true">{mark}</span>{label}
+            </NavLink>
+          ) : (
+            <span key={path} className="workspace-link" aria-disabled="true"><span aria-hidden="true">{mark}</span>{label}</span>
+          ))}
+        </nav>
+        <div className="workspace-account">
+          <span className="account-avatar" aria-hidden="true">{Array.from(account.username)[0].toUpperCase()}</span>
+          <strong>{account.username}</strong>
+          <button className="text-button" type="button" disabled={!!busy} onClick={() => void run("正在退出…", onSignOut)}>退出</button>
+        </div>
+      </aside>
+      <div className="workspace-content">
+      {error && !isOnboarding && !showingProfile && <p className="workspace-error error" role="alert">{error}</p>}
+      {pathname === "/learning" && <ChatWorkspace key="study" mode="study" onSessionExpired={onSessionExpired} />}
+      {pathname === tutorPath && <ChatWorkspace key="tutor" mode="tutor" onSessionExpired={onSessionExpired} />}
+      {pathname === "/agents" && <AgentToolsPage />}
+      {profile && showingProfile && (
         <ProfilePage
           key={session?.id}
           profile={profile}
@@ -176,10 +169,12 @@ export function ProfileDemo() {
           busy={Boolean(busy)}
           onSaveBackground={saveBackground}
         />
-      ) : <main className="workspace">
+      )}
+      {isOnboarding && <main className="workspace">
         <div className="intro">
-          <h1>初始学习画像</h1>
-          <p>和{assistantName}聊聊你在不同课程中的基础、近期目标和学习习惯。</p>
+          <h1>{profile ? "建档对话" : "初始学习画像"}</h1>
+          {profile ? <Link to="/profile" className="inline-link">返回个人信息</Link>
+            : <p>和{assistantName}聊聊你在不同课程中的基础、近期目标和学习习惯。</p>}
         </div>
 
         {!session && (
@@ -197,7 +192,7 @@ export function ProfileDemo() {
           <div className="layout">
             <div className="flow">
               <section className="card chat" aria-label={`${assistantName}建档对话`}>
-                <div className="transcript">
+                <div className="transcript" ref={transcript}>
                   {session.history.map((turn) => (
                     <div className="exchange" key={turn.question.id}>
                       <AssistantTurn question={turn.question} />
@@ -210,8 +205,6 @@ export function ProfileDemo() {
                     </div>
                   ))}
                   {question && <AssistantTurn question={question} />}
-                  {profile && <div className="message assistant-message">画像已生成，可以点击页面上方的「查看画像」。</div>}
-                  <div ref={transcriptEnd} />
                 </div>
                 {error && <p className="error" role="alert">{error}</p>}
 
@@ -274,6 +267,7 @@ export function ProfileDemo() {
           </div>
         )}
       </main>}
-    </>
+      </div>
+    </div>
   );
 }

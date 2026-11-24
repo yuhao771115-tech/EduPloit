@@ -4,7 +4,7 @@
 
 ## 初始画像 Demo
 
-Demo 的对话暂存在后端进程内存中。在页面点击「重新测试」可开始一份新的画像，后端重启后会清空测试会话。启动只需要 Python 和 Node.js。
+Demo 的账号、登录状态、访谈和画像暂存在后端进程内存中。可以创建不同测试账号重复验证首次建档，后端重启后会清空 Demo 数据。启动只需要 Python 和 Node.js。
 
 从项目根目录启动后端。如已准备好 `.venv`，只需要运行最后一行。
 
@@ -25,7 +25,7 @@ npm.cmd --prefix frontend ci
 npm.cmd --prefix frontend run dev
 ```
 
-打开[画像 Demo](http://127.0.0.1:5173/)，点击「开始对话」。访谈覆盖个人的多课程基础、近期补强方向、共同困难和通用学习习惯。每轮可选择、用自己的话回答，或跳过。可由 Qwen 判断何时结束，也可主动点击「完成并生成画像」。完成后自动进入「我的学习画像」，可以编辑学业背景并导出 JSON。近期补强课程与一般目标合计最多保存 5 项，整理时以同一访谈中的最新明确修改为准。[个人画像页面设计](docs/个人画像页面设计.md)
+打开[画像 Demo](http://127.0.0.1:5173/)，创建测试账号并登录。第一次建档的每轮可选择、用自己的话回答或跳过，完成后进入「个人信息」。再次登录时会恢复未完成访谈或直接展示已保存的画像。「课程学习」支持问答、历史回看和基础小测。「智能体工具 → 课程辅导智能体」支持基于 PNG、JPG、WebP、PDF、DOCX 和 PPTX 附件提问。历史对话和小测结果也保存在当前后端进程内存中。[个人画像页面设计](docs/个人画像页面设计.md)
 
 ### 配置 Qwen 对话与画像生成
 
@@ -35,6 +35,7 @@ npm.cmd --prefix frontend run dev
 DASHSCOPE_API_KEY=你的百炼API密钥
 DASHSCOPE_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
 DASHSCOPE_CHAT_MODEL=qwen-plus
+DASHSCOPE_VISION_MODEL=qwen3-vl-plus
 ```
 
 示例 URL 适用于北京地域的标准接口。其他地域或独立业务空间使用控制台所示的 Base URL。后端进程环境变量优先于 `.env`。保存后重启后端。开场问题、后续追问、选项和最终画像均通过配置的 Qwen API 生成。后端检查选项归属、JSON 结构及引用的用户原话。接口失败时页面保留当前输入，可以重试。[百炼 Key 官方说明](https://help.aliyun.com/zh/model-studio/get-api-key/) · [地域 Base URL](https://help.aliyun.com/zh/model-studio/base-url)
