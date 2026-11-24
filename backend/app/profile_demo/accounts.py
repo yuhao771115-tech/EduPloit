@@ -16,12 +16,17 @@ from app.profile_demo.models import Shape
 COOKIE_NAME = "eduploit_demo_session"
 COOKIE_PATH = "/api/profile-demo"
 LOGIN_DURATION = 8 * 60 * 60
+REMEMBERED_LOGIN_DURATION = 3 * 24 * 60 * 60
 router = APIRouter(tags=["demo-account"])
 
 
 class Credentials(Shape):
     username: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=32, pattern=r"^[\p{L}\p{N}_.-]+$")]
     password: str = Field(min_length=8, max_length=128)
+
+
+class LoginRequest(Credentials):
+    remember_login: bool = Field(default=False, strict=True)
 
 
 @dataclass
@@ -76,15 +81,16 @@ async def register(credentials: Credentials) -> None:
 
 
 @router.post("/login", status_code=204)
-async def login(credentials: Credentials, response: Response, token: LoginToken = None) -> None:
+async def login(credentials: LoginRequest, response: Response, token: LoginToken = None) -> None:
     account = accounts.get(credentials.username.casefold())
     if account is None or not compare_digest(await hash_password(credentials.password, account.salt), account.password_hash):
         raise HTTPException(401, "用户名或密码错误。")
     if token:
         logins.pop(token, None)
     login_token = token_urlsafe(32)
-    logins[login_token] = (account, monotonic() + LOGIN_DURATION)
-    response.set_cookie(COOKIE_NAME, login_token, max_age=LOGIN_DURATION, httponly=True, samesite="strict", path=COOKIE_PATH)
+    duration = REMEMBERED_LOGIN_DURATION if credentials.remember_login else LOGIN_DURATION
+    logins[login_token] = (account, monotonic() + duration)
+    response.set_cookie(COOKIE_NAME, login_token, max_age=duration, httponly=True, samesite="strict", path=COOKIE_PATH)
 
 
 @router.post("/logout", status_code=204)

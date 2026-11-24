@@ -58,6 +58,10 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m alembic -c backend/alembic.ini upgrade head
 ```
 
+PostgreSQL 和 Redis 使用 `eduploit_postgres_data` 和 `eduploit_redis_data` 两个命名卷，由 Docker Desktop 的 Linux 数据盘保存。当前开发机的数据盘为 `D:\DockerData\DockerDesktopWSL\disk\DockerDesktopWSL\disk\docker_data.vhdx`。在其他机器上，卷随该机器的 Docker 数据盘位置保存。
+
+Alembic 会依次启用 `vector`、创建账户与建档表、资料与作答表、生成事件与学习计划表。可用 `docker compose ps` 查看健康状态，并用 `.\.venv\Scripts\python.exe -m alembic -c backend/alembic.ini current` 查看数据库所在版本。[数据库设计](docs/数据库与权限设计.md)
+
 启动后端。
 
 ```powershell

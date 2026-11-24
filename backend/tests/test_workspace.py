@@ -13,6 +13,35 @@ from app.profile_demo.router import interviews
 
 
 class WorkspaceTests(TestCase):
+    def test_remember_login_expires_at_three_days(self) -> None:
+        for store in (accounts, logins):
+            store.clear()
+            self.addCleanup(store.clear)
+        client = self.enterContext(TestClient(app))
+        api = "/api/profile-demo"
+        credentials = {"username": "remember-test", "password": "test-only-password"}
+        self.assertEqual(client.post(api + "/register", json=credentials).status_code, 204)
+
+        origin = 34.0
+        with patch("app.profile_demo.accounts.monotonic", return_value=origin) as clock:
+            regular = client.post(api + "/login", json=credentials)
+            self.assertEqual(regular.status_code, 204)
+            self.assertIn("Max-Age=28800", regular.headers["set-cookie"])
+
+            remembered = client.post(api + "/login", json={**credentials, "remember_login": True})
+            self.assertEqual(remembered.status_code, 204)
+            cookie = remembered.headers["set-cookie"]
+            self.assertIn("Max-Age=259200", cookie)
+            self.assertIn("HttpOnly", cookie)
+            self.assertNotIn(credentials["password"], cookie)
+            self.assertEqual(len(logins), 1)
+
+            clock.return_value = origin + 259199
+            self.assertEqual(client.get(api + "/me").status_code, 200)
+            clock.return_value = origin + 259200
+            self.assertEqual(client.get(api + "/me").status_code, 401)
+            self.assertEqual(logins, {})
+
     def test_onboarding_resumes_and_completed_profile_is_private_to_the_account(self) -> None:
         for store in (accounts, logins, interviews):
             store.clear()

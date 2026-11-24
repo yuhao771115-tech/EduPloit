@@ -21,7 +21,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
 }
 h1, h2, p { margin: 0; }
 
-.export-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .brand { display: flex; align-items: center; gap: 9px; font-weight: 750; letter-spacing: .02em; }
 .mark {
   display: grid;
@@ -107,18 +106,6 @@ textarea { resize: vertical; }
 .session-panel p { font-size: 14px; }
 .session-panel > button { margin-top: 9px; }
 .chat .error { margin: 10px 0 0; }
-.result pre {
-  margin: 10px 0 0;
-  padding: 13px;
-  border-radius: 10px;
-  background: #17263d;
-  color: #eef4ff;
-  font-size: 13px;
-  line-height: 1.7;
-  max-height: 540px;
-  overflow: auto;
-}
-.copy-status:not(:empty) { margin-top: 10px; font-size: 14px; color: var(--muted); }
 
 .profile-hero {
   display: flex;
@@ -149,14 +136,9 @@ textarea { resize: vertical; }
 .profile-nav a:hover { background: #eaf0ff; }
 .profile-section { margin-top: 26px; scroll-margin-top: 18px; }
 .profile-section > h2 { margin-bottom: 10px; font-size: 20px; }
-.profile-status-grid, .profile-dimension-grid { display: grid; gap: 14px; }
-.profile-status-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.profile-dimension-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.profile-status-item, .dimension { min-width: 0; padding: 18px; overflow-wrap: anywhere; }
-.profile-status-item h3 { margin: 0; color: var(--muted); font-size: 14px; font-weight: 600; }
-.status-value { display: flex; align-items: center; gap: 8px; margin-block: 4px; font-size: 22px; font-weight: 700; }
-.status-indicator { width: 9px; height: 9px; border-radius: 50%; background: #138464; }
-.dimension-heading, .export-bar {
+.profile-dimension-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.dimension { min-width: 0; padding: 18px; overflow-wrap: anywhere; }
+.dimension-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -211,8 +193,7 @@ textarea { resize: vertical; }
 .mastery-note { font-size: 12px; }
 .course-dropdown { font-size: 13px; }
 .course-dropdown .profile-tags { margin-top: 8px; }
-.course-dropdown summary, .profile-json summary { color: #284b9f; cursor: pointer; font-weight: 650; }
-.profile-json { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 9px; font-size: 13px; }
+.course-dropdown summary { color: #284b9f; cursor: pointer; font-weight: 650; }
 
 .auth-page {
   display: grid;
@@ -224,6 +205,8 @@ textarea { resize: vertical; }
 .auth-card { width: min(100%, 410px); padding: 30px; }
 .auth-card h1 { font-size: 26px; line-height: 1.4; margin: 24px 0 12px; }
 .auth-actions { justify-content: space-between; }
+.remember-login { display: flex; align-items: center; gap: 8px; margin-top: 13px; color: var(--muted); font-size: 14px; }
+.remember-login input { width: 16px; height: 16px; margin: 0; accent-color: var(--blue); }
 .text-button { padding: 5px 0; border: 0; background: transparent; color: var(--blue); font-size: 14px; font-weight: 650; }
 .text-button:hover, .inline-link:hover { text-decoration: underline; }
 .inline-link { color: var(--blue); font-size: 14px; text-decoration: none; }
@@ -398,8 +381,7 @@ a.workspace-link:hover { background: #f0f4fe; color: var(--blue); }
 .practice-item .answer-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .practice-item .answer-option { min-height: 34px; padding-block: 4px; }
 
-.assessment-card { margin-top: 14px; }
-.assessment-header h3 { margin: 0; font-size: 18px; }
+.assessment-card > h3 { margin: 0; font-size: 18px; }
 .assessment-layout { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; align-items: center; }
 .assessment-layout canvas { display: block; width: 100%; max-width: 420px; height: auto; margin-inline: auto; }
 .assessment-scores { display: grid; gap: 0; margin: 0; font-size: 14px; }
@@ -408,14 +390,6 @@ a.workspace-link:hover { background: #f0f4fe; color: var(--blue); }
 .assessment-scores dt { font-weight: 650; }
 .assessment-scores dd { margin: 0; color: var(--muted); }
 .assessment-card > p { margin-top: 7px; }
-.assessment-basis { margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); font-size: 14px; }
-.assessment-basis summary { color: #284b9f; cursor: pointer; font-weight: 650; }
-.assessment-basis > p { margin-top: 6px; }
-.assessment-basis dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.assessment-basis dl > div { min-width: 0; border-radius: 8px; padding: 8px; background: #f6f8fd; }
-.assessment-basis dt { font-weight: 650; }
-.assessment-basis dd { margin: 0; overflow-wrap: anywhere; }
-.assessment-basis ul { padding-left: 16px; margin: 2px 0 0; }
 
 @media (max-width: 1000px) {
   .app-shell .layout { grid-template-columns: 1fr; }
@@ -427,7 +401,7 @@ a.workspace-link:hover { background: #f0f4fe; color: var(--blue); }
   .workspace { padding: 24px 14px 36px; }
   .card { padding-inline: 16px; }
   .profile-hero { align-items: flex-start; flex-direction: column; padding: 17px; }
-  .profile-status-grid, .profile-dimension-grid { grid-template-columns: 1fr; }
+  .profile-dimension-grid { grid-template-columns: 1fr; }
   .app-shell { display: block; }
   .workspace-sidebar {
     position: static;
@@ -455,5 +429,4 @@ a.workspace-link:hover { background: #f0f4fe; color: var(--blue); }
 @media (max-width: 480px) {
   .agent-grid { grid-template-columns: 1fr; }
   .agent-tile { min-height: 132px; }
-  .assessment-basis dl { grid-template-columns: 1fr; }
 }

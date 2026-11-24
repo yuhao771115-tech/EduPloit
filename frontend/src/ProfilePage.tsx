@@ -197,15 +197,13 @@ function DimensionCard({
   );
 }
 
-export function ProfilePage({ profile, answers, answeredTurns, error, busy, onSaveBackground }: {
+export function ProfilePage({ profile, answers, error, busy, onSaveBackground }: {
   profile: InterviewProfile;
   answers: InterviewAnswers;
-  answeredTurns: number;
   error: string;
   busy: boolean;
   onSaveBackground: SaveBackground;
 }) {
-  const [copyStatus, setCopyStatus] = useState("");
   const { academic_background: background, learning_goals: goals, learning_difficulties: difficulties } = profile;
   const { learning_time: time, resource_preferences: preferences, application_interests: interests } = profile;
   const difficultyTags = shortLabels([...difficulties.selected, ...difficulties.course_gaps.map((gap) => gap.blocker)]);
@@ -216,35 +214,14 @@ export function ProfilePage({ profile, answers, answeredTurns, error, busy, onSa
     ? time.period + " " + time.minutes + " 分钟"
     : "时长不固定";
   const recorded = {
-    academic_background: Boolean(background.major || background.year || background.tools),
     knowledge_base: profile.knowledge_base.length > 0,
     learning_goals: Boolean(goals.selected.length || goals.current_courses.length || goals.priority || goals.other),
     learning_difficulties: difficultyTags.length > 0,
     learning_time: hasDuration || time.uncertain,
     resource_preferences: preferenceTags.length > 0,
     application_interests: Boolean(interests.themes.length || interests.other),
-  } satisfies Record<ProfileDimension, boolean>;
-  const coverage = Object.values(recorded).filter(Boolean).length;
-  const json = JSON.stringify(profile, null, 2);
+  };
   const missing = (dimension: ProfileDimension) => <p className="profile-muted">{missingHint(answers[dimension])}</p>;
-
-  async function copyJson() {
-    try {
-      await navigator.clipboard.writeText(json);
-      setCopyStatus("JSON 已复制");
-    } catch {
-      setCopyStatus("复制失败，可以下载 JSON 文件。");
-    }
-  }
-
-  function download() {
-    const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "eduploit-profile.json";
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
 
   return (
     <main className="workspace profile-workspace">
@@ -257,7 +234,6 @@ export function ProfilePage({ profile, answers, answeredTurns, error, busy, onSa
         <nav className="profile-nav" aria-label="画像页面导航">
           <a href="#learning-status">学习状态</a>
           <a href="#profile-dimensions">画像详情</a>
-          <a href="#profile-export">导出画像</a>
           <Link to="/onboarding">建档对话</Link>
         </nav>
       </header>
@@ -265,23 +241,6 @@ export function ProfilePage({ profile, answers, answeredTurns, error, busy, onSa
 
       <section id="learning-status" className="profile-section" aria-labelledby="status-title">
         <h2 id="status-title">学习状态</h2>
-        <div className="profile-status-grid">
-          <article className="card profile-status-item">
-            <h3>画像建档</h3>
-            <p className="status-value"><span className="status-indicator" aria-hidden="true" />已完成</p>
-            <p className="profile-muted">已回答 {answeredTurns} 轮 · 已记录 {coverage} / 7 个维度</p>
-          </article>
-          <article className="card profile-status-item">
-            <h3>当前补强课程</h3>
-            <p className="status-value">{goals.current_courses.length ? goals.current_courses.length + " 门" : "尚未选择"}</p>
-            {goals.current_courses.length > 0 && <Tags items={goals.current_courses} />}
-          </article>
-          <article className="card profile-status-item">
-            <h3>最近学习活动</h3>
-            <p className="status-value">暂无记录</p>
-            <p className="profile-muted">学习任务、练习和进度将在这里汇总。</p>
-          </article>
-        </div>
         <LearningAssessment />
       </section>
 
@@ -325,20 +284,6 @@ export function ProfilePage({ profile, answers, answeredTurns, error, busy, onSa
         </div>
       </section>
 
-      <section id="profile-export" className="card result profile-section" aria-labelledby="export-title">
-        <div className="export-bar">
-          <h2 id="export-title">导出画像</h2>
-          <div className="export-actions">
-            <button className="secondary" type="button" onClick={() => void copyJson()}>复制 JSON</button>
-            <button className="primary" type="button" onClick={download}>下载 JSON</button>
-          </div>
-        </div>
-        <p className="copy-status" aria-live="polite">{copyStatus}</p>
-        <details className="profile-json">
-          <summary>查看原始 JSON</summary>
-          <pre tabIndex={0} aria-label="用户画像 JSON">{json}</pre>
-        </details>
-      </section>
     </main>
   );
 }

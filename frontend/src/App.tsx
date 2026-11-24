@@ -12,6 +12,7 @@ export function App() {
   const [registering, setRegistering] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [rememberLogin, setRememberLogin] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -42,7 +43,8 @@ export function App() {
     setNotice("");
     try {
       const credentials = { username: username.trim(), password };
-      await demoRequest<void>(registering ? "/register" : "/login", "POST", credentials);
+      await demoRequest<void>(registering ? "/register" : "/login", "POST",
+        registering ? credentials : { ...credentials, remember_login: rememberLogin });
       setPassword("");
       if (registering) {
         setRegistering(false);
@@ -84,6 +86,11 @@ export function App() {
               <input type="password" value={password} onChange={(event) => setPassword(event.target.value)}
                 autoComplete={registering ? "new-password" : "current-password"} required disabled={busy} minLength={8} maxLength={128} />
             </label>
+            {!registering && <label className="remember-login">
+              <input type="checkbox" checked={rememberLogin} disabled={busy}
+                onChange={(event) => setRememberLogin(event.target.checked)} />
+              <span>记住密码</span>
+            </label>}
             <div className="actions auth-actions">
               <button className="primary" type="submit" disabled={busy}>{registering ? "注册" : "登录"}</button>
               <button className="text-button" type="button" disabled={busy} onClick={() => {

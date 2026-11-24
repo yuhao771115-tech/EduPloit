@@ -164,7 +164,6 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
           key={session?.id}
           profile={profile}
           answers={answers}
-          answeredTurns={answeredTurns}
           error={error}
           busy={Boolean(busy)}
           onSaveBackground={saveBackground}

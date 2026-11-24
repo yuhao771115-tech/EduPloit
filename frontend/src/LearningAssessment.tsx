@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
 import { demoRequest } from "./demoApi";
 
 const dimensions = [
@@ -12,23 +11,8 @@ const dimensions = [
 ] as const;
 
 type Axis = (typeof dimensions)[number][0];
-type Score = {
-  axis: Axis; score: number | null; status: "pending" | "insufficient" | "assessed"; samples: number;
-  skills: { skill: string; samples: number; average: number; weight: number }[];
-  on_time: number | null;
-};
-type Assessment = { as_of: string; rule_version: number; axes: Score[] };
-
-const evidenceRules: Record<Axis, string> = {
-  concept_understanding: "概念题首次作答得分 ÷ 满分。至少 3 题，覆盖 2 个知识点。",
-  problem_solving: "识别条件、选择方法、说明步骤各 0–2 分，再除以 6。至少 3 条有效记录，覆盖 2 个知识点。",
-  practical_application: "按实际通过的项目验收项计分。至少 2 个独立任务。",
-  transfer: "按新情境中的方法选择、调整和验证计分。至少 2 项独立变式。",
-  retention: "首次通过 48 小时至 14 天后，用同难度新题复查。至少覆盖 2 个知识点。",
-  plan_execution: "按期完成步骤数 ÷ 已到期步骤数。最近 14 天至少有 3 个到期步骤。",
-};
-
-const percentage = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 1 });
+type Score = { axis: Axis; score: number | null; status: "pending" | "insufficient" | "assessed" };
+type Assessment = { axes: Score[] };
 
 function Radar({ axes }: { axes: Assessment["axes"] }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -116,46 +100,19 @@ export function LearningAssessment() {
 
   return (
     <article className="card assessment-card" aria-labelledby="assessment-title">
-      <div className="assessment-header">
-        <h3 id="assessment-title">六维学习状态</h3>
-        <p className="profile-muted">最近 30 天练习 · 最近 14 天计划</p>
-      </div>
+      <h3 id="assessment-title">六维学习状态</h3>
       <div className="assessment-layout">
         <Radar axes={assessment?.axes ?? blankAxes} />
         <dl className="assessment-scores">
           {dimensions.map(([axis, name]) => {
             const value = assessment?.axes.find((item) => item.axis === axis);
             const label = error ? "暂不可用" : !value ? "读取中" : value.score !== null
-              ? `${value.score} 分 · ${value.samples} 条` : value.status === "insufficient"
-                ? `样本不足 · ${value.samples} 条` : "待评估";
+              ? `${value.score} 分` : value.status === "insufficient" ? "样本不足" : "待评估";
             return <div key={axis}><dt>{name}</dt><dd>{label}</dd></div>;
           })}
         </dl>
       </div>
       {error && <p className="profile-muted" role="status">学习状态读取失败，刷新页面可重试。</p>}
-      {assessment && (
-        <>
-          <p className="profile-muted">个人总览 · 统计截至 {new Date(assessment.as_of).toLocaleDateString("zh-CN")} · 规则 v{assessment.rule_version}</p>
-          <details className="assessment-basis">
-            <summary>查看六维评分依据</summary>
-            <p className="profile-muted">前五维先求各知识点的实际平均得分，再按有效样本数的平方根分配权重。聊天次数和浏览时长不计分。</p>
-            <dl>
-              {dimensions.map(([axis, name]) => {
-                const result = assessment.axes.find((item) => item.axis === axis);
-                return <div key={axis}>
-                  <dt>{name}</dt>
-                  <dd>{evidenceRules[axis]}</dd>
-                  {result && <dd className="profile-muted">当前 {result.samples} 条有效记录{result.on_time != null && `，其中 ${result.on_time} 条按期完成`}</dd>}
-                  {!!result?.skills?.length && <dd><ul>{result.skills.map((item) => (
-                    <li key={item.skill}>{item.skill} · {item.samples} 条 · 平均得分 {percentage.format(item.average)} · 权重 {percentage.format(item.weight)}</li>
-                  ))}</ul></dd>}
-                </div>;
-              })}
-            </dl>
-            <Link className="inline-link" to="/learning?practice=1">进行基础小测</Link>
-          </details>
-        </>
-      )}
     </article>
   );
 }
