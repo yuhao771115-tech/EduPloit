@@ -15,6 +15,7 @@ from app.database import get_engine
 from app.learning_chat.router import router as learning_chat_router
 from app.media_agent.router import router as media_router
 from app.media_agent.worker import poll_media_jobs
+from app.plan_checklist import router as plan_checklist_router
 from app.presentation_agent.router import router as presentation_router
 from app.profile_demo.router import router as profile_demo_router
 from app.prompt_refinement import router as prompt_refinement_router
@@ -38,6 +39,7 @@ app.include_router(learning_chat_router)
 app.include_router(custom_agents_router)
 app.include_router(presentation_router)
 app.include_router(media_router)
+app.include_router(plan_checklist_router)
 app.include_router(prompt_refinement_router)
 redis_client = Redis.from_url(
     get_settings().redis_url,

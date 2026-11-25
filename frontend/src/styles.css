@@ -272,7 +272,7 @@ textarea { resize: vertical; }
   border-right: 1px solid var(--line);
   background: linear-gradient(180deg, #fff 14%, #f9f9fe 100%);
 }
-.workspace-sidebar > .brand { padding-inline: 8px; }
+.workspace-brand-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-inline: 8px; }
 .workspace-nav { display: grid; gap: 4px; }
 .workspace-link {
   display: flex;
@@ -775,8 +775,8 @@ a.agent-tile:hover { border-color: var(--accent-line); box-shadow: 0 12px 24px -
     border-right: 0;
     border-bottom: 1px solid var(--line);
   }
-  .workspace-sidebar > .brand { padding: 0; }
-  .workspace-nav { grid-column: 1 / -1; grid-row: 2; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .workspace-brand-bar { justify-content: start; padding: 0; }
+  .workspace-nav { grid-column: 1 / -1; grid-row: 2; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .workspace-link { justify-content: center; padding: 7px 3px; gap: 4px; font-size: 13px; }
   .workspace-link > span { width: auto; font-size: 14px; }
   .workspace-account { justify-self: end; max-width: 100%; margin: 0; padding: 0; border: 0; }
@@ -792,6 +792,10 @@ a.agent-tile:hover { border-color: var(--accent-line); box-shadow: 0 12px 24px -
   .agent-grid { grid-template-columns: 1fr; }
   .agent-tile { min-height: 132px; }
   .presentation-history { inset-inline: 0 auto; }
+}
+
+@media (max-width: 380px) {
+  .workspace-nav .workspace-link > span { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

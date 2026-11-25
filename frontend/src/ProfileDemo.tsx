@@ -11,12 +11,17 @@ import { ChatWorkspace } from "./ChatWorkspace";
 import { CustomAgentPages } from "./CustomAgentPages";
 import { customAgentsPath } from "./customAgents";
 import { MediaWorkspace } from "./MediaWorkspace";
+import { PlanNotifications } from "./PlanNotifications";
+import { PlanPage } from "./PlanPage";
+import { planPath } from "./planChecklist";
 import { PresentationAgent } from "./PresentationAgent";
 import { WorkspaceHeader } from "./WorkspaceHeader";
+import "./planChecklist.css";
 
 const sections = [
   { path: "/profile", label: "个人信息", mark: "◉" },
   { path: "/learning", label: "课程学习", mark: "▤" },
+  { path: planPath, label: "计划清单", mark: "▦" },
   { path: "/agents", label: "智能体工具", mark: "◇" },
 ];
 
@@ -44,6 +49,7 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
   const busyRef = useRef(false);
   const transcript = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
+  const [planRevision, setPlanRevision] = useState(0);
 
   const question = session?.question;
   const profile = session?.profile;
@@ -153,7 +159,10 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
   return (
     <div className="app-shell">
       <aside className="workspace-sidebar">
-        <div className="brand"><span className="mark" aria-hidden="true">E</span> EduPloit</div>
+        <div className="workspace-brand-bar">
+          <div className="brand"><span className="mark" aria-hidden="true">E</span> EduPloit</div>
+          {profile && <PlanNotifications revision={planRevision} onSessionExpired={onSessionExpired} />}
+        </div>
         <nav className="workspace-nav" aria-label="主导航">
           {sections.map(({ path, label, mark }) => profile ? (
             <NavLink key={path} to={path} className={`workspace-link${isOnboarding && path === "/profile" ? " active" : ""}`}>
@@ -172,6 +181,7 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
       <div className="workspace-content">
       {error && !isOnboarding && !showingProfile && <p className="workspace-error error" role="alert">{error}</p>}
       {pathname === "/learning" && <ChatWorkspace key="study" mode="study" onSessionExpired={onSessionExpired} />}
+      {pathname === planPath && <PlanPage onSessionExpired={onSessionExpired} onTasksChanged={() => setPlanRevision((value) => value + 1)} />}
       {pathname === tutorPath && <ChatWorkspace key="tutor" mode="tutor" onSessionExpired={onSessionExpired} />}
       {pathname === englishPath && <ChatWorkspace key="english" mode="english" onSessionExpired={onSessionExpired} />}
       {pathname === algorithmPath && <AlgorithmWorkspace username={account.username} onSessionExpired={onSessionExpired} />}
