@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from app.learning_chat.attachments import parse_material
+from app.learning_chat.english import SPEECH_KIND, read_audio, text_material
 from app.learning_chat.model import build_messages
 from app.main import app
 from postgres_support import use_postgres
@@ -61,6 +62,11 @@ class MaterialTests(TestCase):
         self.assertEqual(sum(part["type"] == "image_url" for part in parts), 2)
         with self.assertRaises(ValueError):
             parse_material("wrong.pdf", b"not a PDF")
+
+    def test_rejects_audio_with_a_mismatched_header(self) -> None:
+        with self.assertRaises(HTTPException) as error:
+            read_audio("test.wav", ".wav", b"not a recording")
+        self.assertEqual(error.exception.status_code, 422)
 
 
 class LearningChatTests(TestCase):
@@ -123,3 +129,45 @@ class LearningChatTests(TestCase):
         self.assertEqual((concept["score"], concept["samples"]), (59, 3))
         self.assertAlmostEqual(sum(skill["weight"] for skill in concept["skills"]), 1)
         self.assertTrue(all(axis["status"] == "pending" for axis in assessment["axes"][1:]))
+
+    def test_english_transcripts_are_preserved_and_available_for_follow_ups(self) -> None:
+        url = self.base + "/chat/english/threads"
+        thread = self.client.post(url)
+        self.assertEqual(thread.status_code, 201, thread.text)
+        thread_url = f"{url}/{thread.json()['id']}"
+        with Image.new("RGB", (50, 50), "white") as image:
+            image_data = BytesIO()
+            image.save(image_data, "PNG")
+        raw_audio = b"RIFF\x00\x00\x00\x00WAVE"
+        files = [
+            ("files", ("voice.wav", raw_audio, "audio/wav")),
+            ("files", ("notebook.png", image_data.getvalue(), "image/png")),
+        ]
+        payload = {"request_id": str(uuid4()), "message": "Please help me improve my writing."}
+        with (
+            patch("app.learning_chat.english.transcribe_audio", return_value=text_material("voice.wav", SPEECH_KIND, "I wrote a letter.")) as audio,
+            patch("app.learning_chat.english.complete_chat", return_value="I writed a letter.\nIt was [illegible].") as ocr,
+            patch("app.learning_chat.router.generate_reply", side_effect=["Use **wrote** here.", "It is the past tense of write."]) as chat,
+        ):
+            bad_audio = [("files", ("bad.wav", b"invalid", "audio/wav"))]
+            self.assertEqual(self.client.post(thread_url + "/turns", data=payload, files=bad_audio).status_code, 422)
+            self.assertEqual(chat.await_count, 0)
+            result = self.client.post(thread_url + "/turns", data=payload, files=files)
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual(self.client.post(thread_url + "/turns", data=payload, files=files).json(), result.json())
+            self.assertEqual(audio.await_count, 1)
+            self.assertEqual(ocr.await_count, 1)
+            self.assertTrue(ocr.await_args.kwargs["use_vision"])
+            self.assertIn("data:image/jpeg;base64,", ocr.await_args.args[0][0]["content"][0]["image_url"]["url"])
+            attachments = result.json()["messages"][0]["attachments"]
+            self.assertEqual([item["transcript"] for item in attachments], ["I wrote a letter.", "I writed a letter.\nIt was [illegible]."])
+            mode, _, _, sources = chat.await_args.args
+            self.assertEqual(mode, "english")
+            self.assertTrue(all(not item.images and item.name.startswith("This turn") for item in sources))
+            followup = {"request_id": str(uuid4()), "message": "Why is that?"}
+            self.assertEqual(self.client.post(thread_url + "/turns", data=followup).status_code, 200)
+            self.assertTrue(all(item.name.startswith("Earlier turn") for item in chat.await_args.args[3]))
+        history = self.client.get(thread_url).json()["messages"]
+        self.assertEqual(history[0]["attachments"], attachments)
+        self.assertEqual(history[-1]["content"], "It is the past tense of write.")
+        self.assertEqual(self.client.get(self.base + "/chat/tutor/threads").json(), [])

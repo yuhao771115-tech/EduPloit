@@ -3,10 +3,12 @@ import type { FormEvent } from "react";
 import Markdown from "react-markdown";
 import { Link, useSearchParams } from "react-router";
 import { assistantName, DemoApiError, demoRequest } from "./demoApi";
+import { EnglishAudioRecorder } from "./EnglishAudioRecorder";
 import { PracticePanel } from "./PracticePanel";
+import { PromptInput } from "./PromptInput";
 
-type Mode = "study" | "tutor";
-type Attachment = { name: string; kind: string; truncated: boolean };
+type Mode = "study" | "tutor" | "english";
+type Attachment = { name: string; kind: string; truncated: boolean; transcript?: string | null };
 type Message = { role: "user" | "assistant"; content: string; attachments: Attachment[] };
 type ThreadSummary = { id: string; title: string; updated_at: string };
 type Thread = ThreadSummary & { messages: Message[] };
@@ -15,16 +17,41 @@ type Attempt = { requestId: string; threadId: string | null };
 
 const emptyDraft: Draft = { text: "", files: [] };
 const allowedFiles = ".png,.jpg,.jpeg,.webp,.docx,.pdf,.pptx";
+const imageFiles = ".png,.jpg,.jpeg,.webp";
+const audioFiles = ".wav,.mp3,.webm,.ogg,.opus,.flac";
 const examples = ["解释广度优先搜索，给一个简单示例。", "怎样从零开始复习数据结构？", "帮我区分容易混淆的两个知识点。"];
+const englishExamples = ["Let's talk about my weekend.", "Can we practice ordering coffee?", "Help me improve my English writing."];
 const dateFormat = new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric" });
+
+function isAudio(file: File) {
+  return /\.(wav|mp3|webm|ogg|opus|flac)$/i.test(file.name);
+}
+
+function MessageAttachments({ attachments }: { attachments: Attachment[] }) {
+  if (!attachments.length) return null;
+  const regular = attachments.filter((file) => file.transcript == null);
+  const recognized = attachments.filter((file) => file.transcript != null);
+  return <>
+    {regular.length > 0 && <ul className="attachment-list">{regular.map((file, index) => (
+      <li key={index} title={file.name}>{file.kind} · {file.name}{file.truncated && "（节选）"}</li>
+    ))}</ul>}
+    {recognized.length > 0 && <ul className="recognized-attachments">{recognized.map((file, index) => (
+      <li key={index}>
+        <p><strong>{file.kind === "英语语音" ? "语音转写" : "手写识别"}</strong> <span>{file.name}{file.truncated && "（节选）"}</span></p>
+        {file.transcript ? <p className="recognized-transcript" lang="en">{file.transcript}</p> : <p>未识别出清晰的手写英文。</p>}
+      </li>
+    ))}</ul>}
+  </>;
+}
 
 export function ChatWorkspace({ mode, onSessionExpired }: { mode: Mode; onSessionExpired: () => void }) {
   const tutor = mode === "tutor";
-  const title = tutor ? "课程辅导智能体" : "课程学习";
+  const english = mode === "english";
+  const title = english ? "英语练习智能体" : tutor ? "课程辅导智能体" : "课程学习";
   const api = `/chat/${mode}/threads`;
   const [params, setParams] = useSearchParams();
   const activeId = params.get("id");
-  const practice = !tutor && params.has("practice");
+  const practice = mode === "study" && params.has("practice");
   const draftKey = activeId ?? "new";
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
@@ -33,6 +60,7 @@ export function ChatWorkspace({ mode, onSessionExpired }: { mode: Mode; onSessio
   const [readError, setReadError] = useState("");
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
+  const [recording, setRecording] = useState(false);
   const inFlight = useRef(false);
   const mounted = useRef(true);
   const active = useRef(activeId);
@@ -41,6 +69,8 @@ export function ChatWorkspace({ mode, onSessionExpired }: { mode: Mode; onSessio
   const draft = drafts[draftKey] ?? emptyDraft;
   const current = activeId === thread?.id ? thread : null;
   const messages = current?.messages;
+  const composerDisabled = sending || Boolean(activeId && !current);
+  const hasAudio = draft.files.some(isAudio);
 
   useEffect(() => {
     mounted.current = true;
@@ -86,7 +116,7 @@ export function ChatWorkspace({ mode, onSessionExpired }: { mode: Mode; onSessio
   }
 
   function selectThread(id?: string) {
-    if (inFlight.current) return;
+    if (inFlight.current || recording) return;
     setParams(id ? { id } : {});
   }
 
@@ -97,11 +127,15 @@ export function ChatWorkspace({ mode, onSessionExpired }: { mode: Mode; onSessio
     setParams(next);
   }
 
-  function addFiles(files: FileList | null) {
-    if (!files?.length) return;
-    const combined = [...draft.files, ...Array.from(files)];
+  function addFiles(files: File[]) {
+    if (!files.length) return;
+    const combined = [...draft.files, ...files];
     if (combined.length > 4 || combined.some((file) => file.size > 8 * 1024 * 1024)) {
       setError("每条消息最多 4 个附件，每个不超过 8 MB。");
+      return;
+    }
+    if (english && (combined.filter(isAudio).length > 1 || combined.some((file) => isAudio(file) && file.size > 7 * 1024 * 1024))) {
+      setError("每条消息最多一段语音，且音频不超过 7 MB。");
       return;
     }
     updateDraft({ ...draft, files: combined });
@@ -109,7 +143,7 @@ export function ChatWorkspace({ mode, onSessionExpired }: { mode: Mode; onSessio
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inFlight.current || (!draft.text.trim() && !draft.files.length) || (activeId && !current)) return;
+    if (inFlight.current || recording || (!draft.text.trim() && !draft.files.length) || (activeId && !current)) return;
     inFlight.current = true;
     setSending(true);
     setError("");
@@ -146,14 +180,14 @@ export function ChatWorkspace({ mode, onSessionExpired }: { mode: Mode; onSessio
       <aside className="conversation-history" aria-label="历史对话">
         <div className="history-header">
           <h2>历史对话</h2>
-          <button className="secondary" type="button" disabled={sending} onClick={() => selectThread()}>＋ 新对话</button>
+          <button className="secondary" type="button" disabled={sending || recording} onClick={() => selectThread()}>＋ 新对话</button>
         </div>
         <div className="history-list">
           {listStatus && <p className="profile-muted" role="status">{listStatus}</p>}
           {!threads.length && !listStatus && <p className="profile-muted">开始对话后，记录会出现在这里。</p>}
           {threads.map((item) => (
             <button className="history-entry" type="button" key={item.id} aria-current={activeId === item.id ? "true" : undefined}
-              disabled={sending} onClick={() => selectThread(item.id)} title={item.title}>
+              disabled={sending || recording} onClick={() => selectThread(item.id)} title={item.title}>
               <span>{item.title}</span><time dateTime={item.updated_at}>{dateFormat.format(new Date(item.updated_at))}</time>
             </button>
           ))}
@@ -162,7 +196,7 @@ export function ChatWorkspace({ mode, onSessionExpired }: { mode: Mode; onSessio
       <section className="conversation-main" aria-label={title}>
         <header className="conversation-header">
           <h1>{title}</h1>
-          {tutor ? <Link className="inline-link" to="/agents">返回智能体工具</Link> : (
+          {mode !== "study" ? <Link className="inline-link" to="/agents">返回智能体工具</Link> : (
             <button className="secondary" type="button" disabled={sending} onClick={togglePractice}>
               {practice ? "返回对话" : "基础小测"}
             </button>
@@ -175,12 +209,12 @@ export function ChatWorkspace({ mode, onSessionExpired }: { mode: Mode; onSessio
               {activeId && !current && !readError && <p className="profile-muted" role="status">正在读取对话…</p>}
               {!messages?.length && (!activeId || current) && (
                 <div className="conversation-empty">
-                  <span className="conversation-mark" aria-hidden="true">{tutor ? "课" : "学"}</span>
-                  <h2>{tutor ? "需要讲解哪份课程资料？" : "今天想学什么？"}</h2>
-                  <p>{tutor ? "上传课件、讲义或习题图片，也可以直接提问。" : "从一个概念、一道题或一项复习目标开始。"}</p>
+                  <span className={`conversation-mark${english ? " english-conversation-mark" : ""}`} aria-hidden="true">{english ? "Aa" : tutor ? "课" : "学"}</span>
+                  <h2>{english ? "今天想用英语聊什么？" : tutor ? "需要讲解哪份课程资料？" : "今天想学什么？"}</h2>
+                  <p>{english ? "可以打字、录制英语，或上传一张手写英文照片。" : tutor ? "上传课件、讲义或习题图片，也可以直接提问。" : "从一个概念、一道题或一项复习目标开始。"}</p>
                   {!tutor && <div className="conversation-examples">
-                    {examples.map((example) => (
-                      <button type="button" className="secondary" key={example} disabled={sending}
+                    {(english ? englishExamples : examples).map((example) => (
+                      <button type="button" className="secondary" key={example} disabled={sending || recording}
                         onClick={() => updateDraft({ ...draft, text: example })}>{example}</button>
                     ))}
                   </div>}
@@ -188,18 +222,14 @@ export function ChatWorkspace({ mode, onSessionExpired }: { mode: Mode; onSessio
               )}
               {messages?.map((message, index) => (
                 <article key={index} className={`learning-message learning-${message.role}`}>
-                  <span className="speaker">{message.role === "user" ? "你" : tutor ? "课程辅导智能体" : assistantName}</span>
-                  {message.attachments.length > 0 && <ul className="attachment-list">
-                    {message.attachments.map((file, fileIndex) => (
-                      <li key={`${file.name}-${fileIndex}`} title={file.name}>{file.kind} · {file.name}{file.truncated && "（节选）"}</li>
-                    ))}
-                  </ul>}
-                  {message.role === "user" ? <p className="question-text">{message.content}</p> : (
+                  <span className="speaker">{message.role === "user" ? "你" : mode === "study" ? assistantName : title}</span>
+                  <MessageAttachments attachments={message.attachments} />
+                  {message.role === "user" ? message.content && <p className="question-text">{message.content}</p> : (
                     <div className="learning-markdown"><Markdown skipHtml disallowedElements={["img"]}>{message.content}</Markdown></div>
                   )}
                 </article>
               ))}
-              {sending && <p className="conversation-progress profile-muted" role="status">正在生成回复…</p>}
+              {sending && <p className="conversation-progress profile-muted" role="status">{english && draft.files.length ? "正在识别附件并生成回复…" : "正在生成回复…"}</p>}
             </div>
 
             <form className="learning-composer" onSubmit={(event) => void send(event)}>
@@ -208,22 +238,38 @@ export function ChatWorkspace({ mode, onSessionExpired }: { mode: Mode; onSessio
                 {draft.files.map((file, index) => (
                   <li key={`${file.name}-${index}`}>
                     <span title={file.name}>{file.name}</span>
-                    <button type="button" className="text-button" aria-label={`移除 ${file.name}`} disabled={sending}
+                    <button type="button" className="text-button" aria-label={`移除 ${file.name}`} disabled={sending || recording}
                       onClick={() => updateDraft({ ...draft, files: draft.files.filter((_, itemIndex) => itemIndex !== index) })}>×</button>
                   </li>
                 ))}
               </ul>}
-              <textarea aria-label="你的学习问题" placeholder={tutor ? "输入问题或添加资料…" : "输入你想学习的问题…"}
-                rows={2} maxLength={4000} value={draft.text} disabled={sending || Boolean(activeId && !current)}
-                onChange={(event) => updateDraft({ ...draft, text: event.target.value })} />
+              <PromptInput key={draftKey} label={english ? "你的英语练习消息" : "你的学习问题"}
+                placeholder={english ? "输入英语消息，或添加语音与手写图片…" : tutor ? "输入问题或添加资料…" : "输入你想学习的问题…"}
+                rows={2} maxLength={4000} value={draft.text} disabled={composerDisabled || recording}
+                scope={mode} context={draft.files.length ? `本轮附有 ${draft.files.length} 个附件。` : ""}
+                onChange={(text) => updateDraft({ ...draft, text })} onSessionExpired={onSessionExpired} />
               <div className="learning-composer-tools">
                 {tutor && <label className="attachment-picker secondary">
-                  <input type="file" multiple accept={allowedFiles} disabled={sending || Boolean(activeId && !current)}
-                    onChange={(event) => { addFiles(event.target.files); event.target.value = ""; }} />
+                  <input type="file" multiple accept={allowedFiles} disabled={composerDisabled}
+                    onChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
                   <span>＋ 添加资料</span>
                 </label>}
                 {tutor && <span className="profile-muted upload-formats">图片、PDF、DOCX、PPTX</span>}
-                <button className="primary" type="submit" disabled={sending || Boolean(activeId && !current) || (!draft.text.trim() && !draft.files.length)}>
+                {english && <>
+                  <EnglishAudioRecorder key={draftKey} disabled={composerDisabled || hasAudio || draft.files.length >= 4}
+                    onBusyChange={setRecording} onFile={(file) => addFiles([file])} onError={setError} />
+                  <label className="attachment-picker secondary">
+                    <input type="file" aria-label="上传英语音频" accept={audioFiles} disabled={composerDisabled || recording || hasAudio || draft.files.length >= 4}
+                      onChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
+                    <span>上传音频</span>
+                  </label>
+                  <label className="attachment-picker secondary">
+                    <input type="file" aria-label="上传手写英文图片" multiple accept={imageFiles} disabled={composerDisabled || recording || draft.files.length >= 4}
+                      onChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
+                    <span>上传手写图片</span>
+                  </label>
+                </>}
+                <button className="primary" type="submit" disabled={composerDisabled || recording || (!draft.text.trim() && !draft.files.length)}>
                   {sending ? "发送中…" : "发送"}
                 </button>
               </div>

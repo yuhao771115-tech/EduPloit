@@ -23,8 +23,15 @@ class Settings(BaseSettings):
     dashscope_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     dashscope_chat_model: str = "qwen-plus"
     dashscope_vision_model: str = "qwen3-vl-plus"
+    dashscope_asr_model: str = "qwen3-asr-flash"
+    dashscope_ocr_model: str = "qwen3.5-ocr"
     dashscope_embedding_model: str = "text-embedding-v4"
     dashscope_embedding_dimensions: int = 1024
+    dashscope_media_base_url: str | None = None
+    dashscope_image_model: str = "wan2.6-t2i"
+    dashscope_video_model: str = "wan2.6-t2v"
+    media_storage_dir: Path = Path(__file__).resolve().parents[2] / ".tools" / "generated-media"
+    presentation_template_dir: Path = Path(__file__).resolve().parents[2] / ".tools" / "presentation-template-library"
 
     @property
     def database_url(self) -> URL:

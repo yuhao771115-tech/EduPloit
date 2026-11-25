@@ -1,6 +1,6 @@
 import asyncio
 from base64 import b64decode, b64encode
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from json import dumps
 from typing import Annotated
@@ -14,6 +14,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app import database
 from app.learning_chat.attachments import MAX_FILE_BYTES, MAX_FILES, EvidenceImage, Material, parse_material
+from app.learning_chat.english import NO_ENGLISH, RECOGNIZED_KINDS, recognize_uploads
 from app.learning_chat.model import MAX_CONTEXT_IMAGES, ChatMode, generate_reply
 from app.profile_demo.accounts import Account, require_account
 
@@ -26,6 +27,7 @@ class AttachmentView(BaseModel):
     name: str
     kind: str
     truncated: bool
+    transcript: str | None = None
 
 
 class MessageView(BaseModel):
@@ -63,7 +65,8 @@ class Thread:
         title = "新对话"
         if self.exchanges:
             first = self.exchanges[0]
-            title = " ".join(first.question.split()) or first.materials[0].name
+            recognized = next((item.text for item in first.materials if item.kind in RECOGNIZED_KINDS and item.text), "")
+            title = " ".join((first.question or recognized).split()) or first.materials[0].name
             if len(title) > 40:
                 title = title[:39] + "…"
         return ThreadSummary(id=self.id, title=title, updated_at=self.updated_at)
@@ -73,7 +76,8 @@ class Thread:
         for exchange in self.exchanges:
             messages.extend((
                 MessageView(role="user", content=exchange.question, attachments=[
-                    AttachmentView(name=item.name, kind=item.kind, truncated=item.truncated) for item in exchange.materials
+                    AttachmentView(name=item.name, kind=item.kind, truncated=item.truncated,
+                                   transcript=item.text if item.kind in RECOGNIZED_KINDS else None) for item in exchange.materials
                 ]),
                 MessageView(role="assistant", content=exchange.answer),
             ))
@@ -189,8 +193,8 @@ async def send_turn(
     thread = await run_in_threadpool(load_thread, mode, thread_id, account.id)
     message = message.strip()
     uploads = files or []
-    if uploads and mode != "tutor":
-        raise HTTPException(422, "上传资料请使用课程辅导智能体。")
+    if uploads and mode == "study":
+        raise HTTPException(422, "课程资料可上传至课程辅导智能体，英文语音或手写图片可上传至英语练习智能体。")
     if not message and not uploads:
         raise HTTPException(422, "请填写问题或添加资料。")
     if len(uploads) > MAX_FILES:
@@ -199,10 +203,13 @@ async def send_turn(
     if any(exchange.id == request_id for exchange in thread.exchanges):
         return thread.view()
     try:
-        materials = tuple([
-            await asyncio.to_thread(parse_material, upload.filename or "", await upload.read(MAX_FILE_BYTES + 1))
-            for upload in uploads
-        ])
+        if mode == "english":
+            materials = await recognize_uploads(uploads)
+        else:
+            materials = tuple([
+                await asyncio.to_thread(parse_material, upload.filename or "", await upload.read(MAX_FILE_BYTES + 1))
+                for upload in uploads
+            ])
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
     if sum(len(item.images) for item in materials) > MAX_CONTEXT_IMAGES:
@@ -211,5 +218,10 @@ async def send_turn(
     history = [(item.question, item.answer) for item in thread.exchanges[-4:]]
     prior = [material for item in reversed(thread.exchanges) for material in item.materials]
     prompt = message or "请概述我本轮上传的资料，并指出可以从哪些问题开始学习。"
-    answer = await generate_reply(mode, prompt, history, [*materials, *prior])
+    sources = [*materials, *prior]
+    if mode == "english":
+        prompt = message or "Use the recognized text from this turn as my English input. Continue the conversation, or give brief language feedback where helpful."
+        sources = [replace(item, name=f"This turn · {item.kind} · {item.name}", text=item.text or NO_ENGLISH) for item in materials]
+        sources.extend(replace(item, name=f"Earlier turn · {item.kind} · {item.name}", text=item.text or NO_ENGLISH) for item in prior)
+    answer = await generate_reply(mode, prompt, history, sources)
     return await run_in_threadpool(save_exchange, mode, account.id, thread, Exchange(request_id, message, answer, materials))

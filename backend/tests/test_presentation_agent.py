@@ -8,11 +8,17 @@ from fastapi.testclient import TestClient
 from pptx import Presentation
 
 from app.main import app
+from app.presentation_agent import store
 from app.presentation_agent.agent import plan_outline, write_deck
-from app.presentation_agent.models import DeckCopy, GenerationRequest, Outline, OutlineReply, OutlineRequest, PageCopy, Section
+from app.presentation_agent.design import apply_design, build_designed_slides
+from app.presentation_agent.models import (
+    DeckCopy, GenerationRequest, Outline, OutlineReply, OutlineRequest, PageCopy,
+    PresentationDocument, Section, TextChange, apply_text_changes,
+)
 from app.presentation_agent.render import build_slides, export_pptx, wrap_lines
 from app.presentation_agent.revision import RevisionEdits, RevisionPlan
 from postgres_support import use_postgres
+from sqlalchemy import text
 
 
 outline = Outline(title="广度优先搜索", subtitle="数据结构课堂", sections=[
@@ -96,12 +102,19 @@ class PresentationAgentTests(TestCase):
         self.assertEqual(planned.status_code, 200, planned.text)
         self.assertEqual(planned.json()["workspace"]["messages"][0]["content"], "生成 BFS 课件")
 
-        with patch("app.presentation_agent.router.write_deck", return_value=[["原始要点", "原始第二条"], ["下一页要点", "保持原样"]]):
-            result = client.post(path + "/decks", json={"revision": 1, "confirmed_outline": outline.model_dump()})
+        document = apply_design(PresentationDocument(
+            outline=outline, points=[["原始要点", "原始第二条"], ["下一页要点", "保持原样"]],
+        ))
+        with patch("app.presentation_agent.router.generate_document", return_value=document):
+            result = client.post(path + "/decks", json={
+                "revision": 1, "confirmed_outline": outline.model_dump(), "template_id": "minimal",
+            })
         self.assertEqual(result.status_code, 201, result.text)
         original = result.json()["deck"]
         self.assertEqual(original["version"], 1)
-        self.assertEqual(original["slides"][2]["elements"][6]["editable"]["key"], "point.0.0")
+        first_point = next(element["editable"] for element in original["slides"][2]["elements"]
+                           if element["editable"] and element["editable"]["key"] == "point.0.0")
+        self.assertEqual(first_point["value"], "原始要点")
         text_path = path + "/text"
         manual = client.put(text_path, json={"revision": 2, "field": "point.0.0", "value": "学生手改的要点"})
         self.assertEqual(manual.status_code, 200, manual.text)
@@ -138,6 +151,34 @@ class PresentationAgentTests(TestCase):
         self.assertIn("学生手改的要点", third_page)
         self.assertIn("AI 改写后的要点", third_page)
 
+    def test_update_design_retains_original_text_and_old_version(self) -> None:
+        engine = use_postgres(self)
+        client = self.enterContext(TestClient(app))
+        root = "/api/profile-demo"
+        api = root + "/presentation"
+        credentials = {"username": "old-design-test", "password": "temporary-check"}
+        self.assertEqual(client.post(root + "/register", json=credentials).status_code, 204)
+        self.assertEqual(client.post(root + "/login", json=credentials).status_code, 204)
+        with engine.connect() as connection:
+            owner = connection.scalar(text("SELECT id FROM users WHERE username_key = 'old-design-test'"))
+
+        doc = PresentationDocument(outline=outline, points=[["原始要点一", "原始要点二"], ["另一页一", "另一页二"]])
+        thread = store.create_workspace(owner)
+        saved = store.save_workspace(owner, thread, outline=outline, title=outline.title, document=doc)
+        old_path = f"{api}/decks/{saved.latest.id}"
+        original = client.get(old_path).json()
+        path = f"{api}/threads/{thread.id}/design"
+        result = client.post(path, json={"revision": saved.revision})
+        self.assertEqual(result.status_code, 200, result.text)
+        updated = result.json()
+        self.assertEqual(updated["latest_version"], 2)
+        self.assertEqual(updated["deck"]["design_version"], 2)
+        self.assertEqual(client.get(old_path).json(), original)
+        persisted = store.get_workspace(owner, thread.id)
+        self.assertEqual(persisted.latest.document.points, doc.points)
+        self.assertEqual(persisted.latest.document.outline, doc.outline)
+        self.assertEqual(client.post(path, json={"revision": persisted.revision}).json()["latest_version"], 2)
+
     def test_maximum_length_chinese_text_fits_the_preview_layout(self) -> None:
         long_outline = Outline(title="课" * 60, subtitle="说明" * 45, sections=[Section(title="标题" * 18, topics=["主题" * 18])])
         points = PageCopy(page=1, points=["讲解" * 110] * 4).points
@@ -147,6 +188,44 @@ class PresentationAgentTests(TestCase):
                 if item.lines is not None:
                     self.assertLessEqual(len(item.lines) * item.line_height, item.height)
         self.assertEqual(len(Presentation(BytesIO(export_pptx(slides, long_outline.title))).slides), 3)
+
+    def test_designed_slides_use_native_shapes_and_keep_layout_on_text_edits(self) -> None:
+        designed_outline = Outline(title="广度优先搜索", subtitle="数据结构课堂", sections=[
+            Section(title="基础概念", topics=["图与队列", "BFS 与 DFS 对比", "遍历流程", "课堂总结"]),
+        ])
+        document = apply_design(PresentationDocument(
+            outline=designed_outline,
+            points=[["从起点建立搜索范围。", "用队列维护待访问节点。", "记录已访问节点。", "逐层扩展邻居。"]] * 4,
+        ))
+        self.assertEqual(document.page_layouts, ["mosaic", "paired", "process", "highlight"])
+        updated = apply_text_changes(document, [TextChange(field="topic.0.2", value="队列的作用")])
+        self.assertEqual(updated.page_layouts, document.page_layouts)
+        slides = build_designed_slides(updated)
+        self.assertEqual(sum(element.shape == "arrow" for element in slides[4].elements), 3)
+        self.assertTrue(any(element.shape == "ellipse" and element.stroke for element in slides[0].elements))
+        for page in slides:
+            for element in page.elements:
+                self.assertLessEqual(element.x + element.width, 1280)
+                self.assertLessEqual(element.y + element.height, 720)
+                if element.lines is not None:
+                    self.assertLessEqual(len(element.lines) * element.line_height, element.height)
+        exported = Presentation(BytesIO(export_pptx(slides, document.outline.title)))
+        self.assertEqual(len(exported.slides), 6)
+        self.assertIn("队列的作用", [shape.text for shape in exported.slides[4].shapes if shape.has_text_frame])
+
+    def test_designed_slides_fit_long_sections_and_dense_content(self) -> None:
+        dense = Outline(
+            title="课" * 60, subtitle="说明" * 45,
+            sections=[Section(title="章节" * 18, topics=["流程" + "讲解" * 17]) for _ in range(6)],
+        )
+        document = apply_design(PresentationDocument(outline=dense, points=[["数据" * 110] * 4] * 6))
+        slides = build_designed_slides(document)
+        self.assertFalse(any(element.shape == "arrow" for slide in slides[2:] for element in slide.elements))
+        for slide in slides:
+            for element in slide.elements:
+                if element.lines is not None:
+                    self.assertLessEqual(len(element.lines) * element.line_height, element.height)
+                    self.assertLessEqual(element.y + element.height, 720)
 
 
 class DeckCopyTests(IsolatedAsyncioTestCase):

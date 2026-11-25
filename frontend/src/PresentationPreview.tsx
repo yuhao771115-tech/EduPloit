@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { PresentationChart } from "./PresentationChart";
 import type { Deck, TextDraft } from "./presentationTypes";
 
 export function PresentationPreview({ deck, index, setIndex, editable, editing, setEditing, busy, onSave }: {
@@ -27,12 +28,25 @@ export function PresentationPreview({ deck, index, setIndex, editable, editing, 
             left: `${element.x / deck.width * 100}%`, top: `${element.y / deck.height * 100}%`,
             width: `${element.width / deck.width * 100}%`, height: `${element.height / deck.height * 100}%`,
           };
+          if (element.asset) {
+            return <img className="ppt-element ppt-art" style={position} key={item} alt=""
+              src={`/api/profile-demo/presentation/templates/covers/${element.asset}`} />;
+          }
+          if (element.chart) {
+            return <PresentationChart key={item} chart={element.chart} color={element.color}
+              font={element.font} width={element.width} height={element.height} position={position} />;
+          }
           const style: CSSProperties = {
             ...position,
-            backgroundColor: element.lines === null ? element.color : undefined,
+            backgroundColor: element.lines === null && element.filled !== false ? element.color : undefined,
+            border: element.stroke ? `${(element.stroke_width ?? 0) / deck.width * 100}cqw solid ${element.stroke}` : undefined,
+            borderRadius: element.shape === "ellipse" ? "50%" : element.radius ? `${element.radius / deck.width * 100}cqw` : undefined,
+            clipPath: element.shape === "arrow" ? "polygon(0 32%, 60% 32%, 60% 0, 100% 50%, 60% 100%, 60% 68%, 0 68%)" : undefined,
             color: element.lines === null ? undefined : element.color,
             fontSize: `${element.font_size / deck.width * 100}cqw`,
             lineHeight: `${element.line_height / deck.width * 100}cqw`, fontWeight: element.bold ? 700 : 400,
+            fontFamily: element.font ? `"${element.font}", "PingFang SC", ${element.font === "Microsoft YaHei" ? "sans-serif" : "serif"}` : undefined,
+            textAlign: element.align,
           };
           const lines = element.lines?.map((line, lineIndex) => <span key={lineIndex}>{line}</span>);
           if (editing && field?.key === editing.field.key) {
@@ -53,7 +67,8 @@ export function PresentationPreview({ deck, index, setIndex, editable, editing, 
               aria-label={`编辑${field.label}`} disabled={locked}
               onClick={() => setEditing({ field, value: field.value })}>{lines}</button>;
           }
-          return <div className="ppt-element" style={style} key={item}>{lines}</div>;
+          return <div className="ppt-element" style={style} key={item}
+            aria-hidden={element.lines === null ? true : undefined}>{lines}</div>;
         })}
       </div>
       {editing && <div className="ppt-edit-toolbar">
@@ -64,7 +79,7 @@ export function PresentationPreview({ deck, index, setIndex, editable, editing, 
       <div className="ppt-controls">
         <button type="button" className="secondary" disabled={locked || index === 0} onClick={() => setIndex(index - 1)}>上一页</button>
         <label className="profile-muted">幻灯片
-          <select value={index} disabled={locked} onChange={(event) => setIndex(Number(event.target.value))}>
+          <select aria-label="幻灯片" value={index} disabled={locked} onChange={(event) => setIndex(Number(event.target.value))}>
             {deck.slides.map((page, pageIndex) => <option value={pageIndex} key={pageIndex}>{pageIndex + 1}. {page.title}</option>)}
           </select>
         </label>

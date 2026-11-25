@@ -5,8 +5,10 @@ import { assistantName, DemoApiError, demoRequest } from "./demoApi";
 import type { DemoAccount, Interview, Question } from "./demoApi";
 import { ProfilePage } from "./ProfilePage";
 import type { AcademicBackground, FeedbackPreference, InterviewAnswers } from "./ProfilePage";
-import { AgentToolsPage, presentationPath, tutorPath } from "./WorkspacePages";
+import { AgentToolsPage, algorithmPath, englishPath, imagePath, presentationPath, tutorPath, videoPath } from "./WorkspacePages";
+import { AlgorithmWorkspace } from "./AlgorithmWorkspace";
 import { ChatWorkspace } from "./ChatWorkspace";
+import { MediaWorkspace } from "./MediaWorkspace";
 import { PresentationAgent } from "./PresentationAgent";
 
 const sections = [
@@ -139,7 +141,8 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
 
   const isOnboarding = pathname === "/onboarding";
   if (!profile && !isOnboarding) return <Navigate replace to="/onboarding" />;
-  if (profile && !isOnboarding && pathname !== tutorPath && pathname !== presentationPath && !sections.some(({ path }) => path === pathname)) {
+  if (profile && !isOnboarding && ![tutorPath, englishPath, algorithmPath, presentationPath, imagePath, videoPath].includes(pathname)
+    && !sections.some(({ path }) => path === pathname)) {
     return <Navigate replace to="/profile" />;
   }
 
@@ -166,6 +169,10 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
       {error && !isOnboarding && !showingProfile && <p className="workspace-error error" role="alert">{error}</p>}
       {pathname === "/learning" && <ChatWorkspace key="study" mode="study" onSessionExpired={onSessionExpired} />}
       {pathname === tutorPath && <ChatWorkspace key="tutor" mode="tutor" onSessionExpired={onSessionExpired} />}
+      {pathname === englishPath && <ChatWorkspace key="english" mode="english" onSessionExpired={onSessionExpired} />}
+      {pathname === algorithmPath && <AlgorithmWorkspace username={account.username} onSessionExpired={onSessionExpired} />}
+      {pathname === imagePath && <MediaWorkspace key="image" kind="image" onSessionExpired={onSessionExpired} />}
+      {pathname === videoPath && <MediaWorkspace key="video" kind="video" onSessionExpired={onSessionExpired} />}
       {pathname === "/agents" && <AgentToolsPage />}
       {profile && <div hidden={pathname !== presentationPath}><PresentationAgent onSessionExpired={onSessionExpired} /></div>}
       {profile && showingProfile && (

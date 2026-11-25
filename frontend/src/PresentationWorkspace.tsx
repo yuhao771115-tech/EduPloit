@@ -4,17 +4,19 @@ import { Link } from "react-router";
 import { DemoApiError, demoRequest } from "./demoApi";
 import { isComplete, OutlineEditor } from "./PresentationOutlineEditor";
 import { PresentationPreview } from "./PresentationPreview";
-import type { Conversation, Deck, Outline, TextDraft, Workspace } from "./presentationTypes";
+import { PresentationTemplatePicker } from "./PresentationTemplatePicker";
+import { PromptInput } from "./PromptInput";
+import type { Conversation, Deck, Outline, Template, TemplateOption, TextDraft, Workspace } from "./presentationTypes";
 
 const api = "/presentation";
 const threadsApi = api + "/threads";
-const examples = ["做一份面向大一学生的 7 页广度优先搜索课件。", "做一份 8 页的课程项目答辩 PPT。"];
+const examples = ["做一份面向大一学生的 7 页广度优先搜索课件。", "做一份深蓝底、适合软件项目答辩的 8 页 PPT。"];
 const dateFormat = new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const originLabel = { generated: "生成", manual: "手动修改", ai: "AI 修改" };
 
-type Task = "history" | "planning" | "revising" | "generating" | "saving";
+type Task = "history" | "planning" | "revising" | "generating" | "saving" | "designing";
 type ErrorArea = "history" | "chat" | "result";
-type MessageReply = { workspace: Workspace; open_outline: boolean };
+type MessageReply = { workspace: Workspace; open_outline: boolean; template_hint?: Template | null };
 
 export function PresentationWorkspace({ active, onSessionExpired }: { active: boolean; onSessionExpired: () => void }) {
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
@@ -22,6 +24,9 @@ export function PresentationWorkspace({ active, onSessionExpired }: { active: bo
   const [historyOpen, setHistoryOpen] = useState(false);
   const [message, setMessage] = useState("");
   const [outline, setOutline] = useState<Outline | null>(null);
+  const [templates, setTemplates] = useState<TemplateOption[]>([]);
+  const [templateId, setTemplateId] = useState("");
+  const [templateHint, setTemplateHint] = useState<Template | null>(null);
   const [archivedDeck, setArchivedDeck] = useState<Deck | null>(null);
   const [showPreview, setShowPreview] = useState(false);
   const [slideIndex, setSlideIndex] = useState(0);
@@ -39,6 +44,7 @@ export function PresentationWorkspace({ active, onSessionExpired }: { active: bo
   const messages = workspace?.messages;
   const latestVersion = workspace?.latest_version;
   const talking = busy === "planning" || busy === "revising";
+  const selectedTemplate = templates.find((item) => item.slug === templateId);
 
   useEffect(() => {
     if (active && !initialized.current) {
@@ -83,11 +89,17 @@ export function PresentationWorkspace({ active, onSessionExpired }: { active: bo
     setSlideIndex(0);
     setMessage("");
     setEditing(null);
+    setTemplateId("");
+    setTemplateHint(null);
   }
 
   async function loadHistory(resume = false) {
     await run("history", "history", async () => {
-      const found = await demoRequest<Conversation[]>(threadsApi);
+      const [found, catalog] = await Promise.all([
+        demoRequest<Conversation[]>(threadsApi),
+        demoRequest<TemplateOption[]>(api + "/templates"),
+      ]);
+      setTemplates(catalog);
       setConversations(found);
       if (resume && found[0]) openWorkspace(await demoRequest<Workspace>(`${threadsApi}/${found[0].id}`));
     });
@@ -98,6 +110,8 @@ export function PresentationWorkspace({ active, onSessionExpired }: { active: bo
     setWorkspace(null);
     setArchivedDeck(null);
     setOutline(null);
+    setTemplateId("");
+    setTemplateHint(null);
     setSlideIndex(0);
     setMessage("");
     setShowPreview(false);
@@ -147,6 +161,10 @@ export function PresentationWorkspace({ active, onSessionExpired }: { active: bo
         ...(canRevise ? { page: slideIndex + 1 } : { outline }),
       });
       accept(reply.workspace);
+      if (!canRevise) setTemplateHint(reply.template_hint ?? null);
+      if (canRevise && reply.workspace.deck?.template?.slug !== current.deck?.template?.slug) {
+        setTemplateId(reply.workspace.deck?.template?.slug ?? "");
+      }
       if (reply.open_outline) setShowPreview(false);
       setMessage("");
     });
@@ -160,15 +178,33 @@ export function PresentationWorkspace({ active, onSessionExpired }: { active: bo
   }
 
   function generate() {
-    if (!workspace || !outline || !validDraft || locked) return;
+    if (!workspace || !outline || !validDraft || !selectedTemplate || locked) return;
     void run("generating", "result", async () => {
       const updated = await demoRequest<Workspace>(`${threadsApi}/${workspace.id}/decks`, "POST", {
-        revision: workspace.revision, confirmed_outline: outline,
+        revision: workspace.revision, confirmed_outline: outline, template_id: selectedTemplate.slug,
       });
       accept(updated);
       setShowPreview(true);
       setSlideIndex(0);
     });
+  }
+
+  function applyNewDesign() {
+    if (!workspace || locked || archivedDeck || deck?.design_version !== 1) return;
+    void run("designing", "result", async () => {
+      accept(await demoRequest<Workspace>(`${threadsApi}/${workspace.id}/design`, "POST", { revision: workspace.revision }));
+    });
+  }
+
+  function changeTemplate(value: string) {
+    if (value && workspace && !archivedDeck && !locked) {
+      void run("designing", "result", async () => {
+        accept(await demoRequest<Workspace>(`${threadsApi}/${workspace.id}/design`, "POST", {
+          revision: workspace.revision, template_id: value,
+        }));
+        setTemplateId(value);
+      });
+    }
   }
 
   async function saveText() {
@@ -229,9 +265,15 @@ export function PresentationWorkspace({ active, onSessionExpired }: { active: bo
           </div>
           <form className="presentation-composer" onSubmit={send}>
             {error?.area === "chat" && <p className="error" role="alert">{error.text}</p>}
-            <textarea aria-label="演示文稿需求或修改意见" rows={3} value={message} maxLength={2000} disabled={locked || !!archivedDeck}
-              placeholder={archivedDeck ? "返回最新版即可继续对话" : canRevise ? "例如：精简第 3 页的要点，保留最后的例子…" : "输入主题或大纲修改意见…"}
-              onChange={(event) => setMessage(event.target.value)} />
+            <PromptInput key={workspace?.id} label="演示文稿需求或修改意见" rows={3} value={message} maxLength={2000} disabled={locked || !!archivedDeck}
+              placeholder={archivedDeck ? "返回最新版即可继续对话" : canRevise ? "例如：精简第 3 页的要点，或换成科技风…" : "输入主题、汇报场合和想要的风格…"}
+              scope={canRevise ? "presentation_revision" : "presentation"}
+              context={canRevise ? `用户正在预览《${deck.title}》第 ${slideIndex + 1} 页，仅在用户提到当前页时使用页码。` : ""}
+              onChange={setMessage} onSessionExpired={onSessionExpired} />
+            {outline && !archivedDeck && <details className="ppt-chart-help">
+              <summary>如何添加图表数据</summary>
+              <p>按成稿页码发送数据，例如「第 3 页图表：第 1 周=12，第 2 周=18，第 3 周=24」。</p>
+            </details>}
             <button className="primary" type="submit" disabled={locked || !!archivedDeck || !message.trim()}>
               {canRevise ? "发送修改要求" : "发送"}
             </button>
@@ -239,21 +281,39 @@ export function PresentationWorkspace({ active, onSessionExpired }: { active: bo
         </section>
 
         <section className="card presentation-result" aria-labelledby="presentation-result-title">
-          <div className="presentation-result-header">
-            <h2 id="presentation-result-title">{showPreview ? "演示文稿预览" : "编辑大纲"}</h2>
-            {workspace?.deck && <div className="presentation-result-actions">
-              {showPreview && <select aria-label="成稿版本" value={deck?.version} disabled={locked}
-                onChange={(event) => selectVersion(Number(event.target.value))}>
-                {workspace.versions.map((item) => <option key={item.id} value={item.version}>
-                  {item.version === latestVersion ? `最新版 ${item.version}` : `版本 ${item.version}`} · {originLabel[item.origin]}
-                </option>)}
-              </select>}
-              <button className="secondary" type="button" disabled={locked || (!showPreview && draftChanged)} onClick={() => {
-                setShowPreview(!showPreview);
-                setArchivedDeck(null);
-                setSlideIndex(0);
-                setError(null);
-              }}>{showPreview ? "编辑大纲" : "查看成稿"}</button>
+          <div>
+            <div className="presentation-result-header">
+              <h2 id="presentation-result-title">{showPreview ? "演示文稿预览" : "编辑大纲"}</h2>
+              {workspace?.deck && <div className="presentation-result-actions">
+                {showPreview && !archivedDeck && deck?.design_version === 1 && (
+                  <button className="secondary" type="button" disabled={locked} onClick={applyNewDesign}>
+                    {busy === "designing" ? "正在应用…" : "应用新版式"}
+                  </button>
+                )}
+                {showPreview && <select aria-label="成稿版本" value={deck?.version} disabled={locked}
+                  onChange={(event) => selectVersion(Number(event.target.value))}>
+                  {workspace.versions.map((item) => <option key={item.id} value={item.version}>
+                    {item.version === latestVersion ? `最新版 ${item.version}` : `版本 ${item.version}`} · {originLabel[item.origin]}
+                  </option>)}
+                </select>}
+                <button className="secondary" type="button" disabled={locked || (!showPreview && draftChanged)} onClick={() => {
+                  setShowPreview(!showPreview);
+                  setArchivedDeck(null);
+                  setSlideIndex(0);
+                  setError(null);
+                }}>{showPreview ? "编辑大纲" : "查看成稿"}</button>
+              </div>}
+            </div>
+            {!!templates.length && showPreview && deck && <div className="ppt-style-control">
+              {archivedDeck ? <span>风格 · {archivedDeck.template?.name ?? "原版式"}</span> : <label>
+                <span>PPT 风格</span>
+                <select aria-label="PPT 风格" value={deck.template?.slug ?? ""}
+                  disabled={locked} onChange={(event) => changeTemplate(event.target.value)}>
+                  <option value="" disabled>原版式</option>
+                  {templates.map((item) => <option key={item.slug} value={item.slug}>{item.name}</option>)}
+                </select>
+              </label>}
+              {!archivedDeck && deck.template && <span className="profile-muted">{deck.template.tagline}</span>}
             </div>}
           </div>
           <div className="presentation-scroll" key={showPreview ? "preview" : "outline"} role="region"
@@ -262,7 +322,11 @@ export function PresentationWorkspace({ active, onSessionExpired }: { active: bo
               <PresentationPreview deck={deck} index={Math.min(slideIndex, deck.slides.length - 1)} setIndex={setSlideIndex}
                 editable={!archivedDeck} editing={editing} setEditing={setEditing} busy={!!busy} onSave={saveText} />
             ) : outline ? (
-              <OutlineEditor outline={outline} busy={!!busy} update={setOutline} />
+              <div className="ppt-outline-draft">
+                <PresentationTemplatePicker templates={templates} selected={templateId} recommended={templateHint?.slug}
+                  title={outline.title} disabled={locked} onSelect={setTemplateId} />
+                <OutlineEditor outline={outline} busy={!!busy} update={setOutline} />
+              </div>
             ) : <p className="profile-muted">发送需求后，目录和各部分的大标题、小标题会显示在这里。</p>}
           </div>
           {((!showPreview && outline) || error?.area === "result" || archivedDeck) && <div className="presentation-result-footer">
@@ -270,12 +334,15 @@ export function PresentationWorkspace({ active, onSessionExpired }: { active: bo
             {archivedDeck && latestVersion != null && <p className="profile-muted presentation-archived-note">正在查看历史版本。<button
               type="button" className="text-button" disabled={locked} onClick={() => selectVersion(latestVersion)}>返回最新版</button></p>}
             {!showPreview && outline && <div className="outline-confirm">
-              <span className="profile-muted">{outline.sections.reduce((count, section) => count + section.topics.length, 2)} 页，含封面和目录</span>
+              <div className="ppt-outline-status">
+                <span className="profile-muted">{outline.sections.reduce((count, section) => count + section.topics.length, 2)} 页，含封面和目录</span>
+                <span role="status">{selectedTemplate ? "已选" + selectedTemplate.name : "请先选择风格"}</span>
+              </div>
               {draftChanged && <div className="presentation-result-actions">
                 <button type="button" className="text-button" disabled={locked} onClick={() => setOutline(workspace?.outline ?? null)}>撤销编辑</button>
                 <button type="button" className="secondary" disabled={locked || !validDraft} onClick={saveOutline}>保存大纲</button>
               </div>}
-              <button type="button" className="primary" disabled={locked || !validDraft} onClick={generate}>
+              <button type="button" className="primary" disabled={locked || !validDraft || !selectedTemplate} onClick={generate}>
                 {busy === "generating" ? "正在生成 PPT…" : "确认大纲并生成 PPT"}
               </button>
             </div>}

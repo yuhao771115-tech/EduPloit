@@ -128,10 +128,15 @@ def extract_office(raw: bytes, extension: str) -> tuple[str, bool]:
         return "\n\n".join(chunks), len(slide_ids) > MAX_PDF_PAGES
 
 
-def parse_material(filename: str, raw: bytes) -> Material:
+def attachment_name(filename: str) -> tuple[str, str]:
     path = PurePosixPath(filename.replace("\\", "/"))
     extension = path.suffix.lower()
     name = path.stem[: 160 - len(extension)] + path.suffix
+    return name, extension
+
+
+def parse_material(filename: str, raw: bytes) -> Material:
+    name, extension = attachment_name(filename)
     if extension in {".doc", ".ppt"}:
         raise ValueError(f"{name} 使用旧版格式，请另存为 .docx 或 .pptx 后重试。")
     if extension not in PHOTO_TYPES and extension not in DOCUMENT_TYPES:

@@ -1,21 +1,25 @@
 from io import BytesIO
 import re
+from typing import Literal
 from unicodedata import east_asian_width
 
 from pptx import Presentation
+from pptx.chart.data import CategoryChartData
 from pptx.dml.color import RGBColor
+from pptx.enum.chart import XL_CHART_TYPE, XL_DATA_LABEL_POSITION, XL_MARKER_STYLE, XL_TICK_LABEL_POSITION
 from pptx.enum.shapes import MSO_SHAPE
-from pptx.enum.text import MSO_AUTO_SIZE
+from pptx.enum.text import MSO_AUTO_SIZE, PP_ALIGN
 from pptx.oxml.xmlchemy import OxmlElement
 from pptx.util import Emu, Pt
 from pydantic import BaseModel
 
 from app.presentation_agent.models import EditableText, Outline, PresentationDocument, document_fields
+from app.presentation_agent.template_library import cover_path
+from app.presentation_agent.template_types import AssetId, ChartData, SlideFont
 
 
 SLIDE_WIDTH = 1280
 SLIDE_HEIGHT = 720
-FONT = "Microsoft YaHei"
 NAVY = "#142748"
 INK = "#203450"
 MUTED = "#48617C"
@@ -24,6 +28,16 @@ RULE = "#D4E1EC"
 PAPER = "#FFFFFF"
 WORD = re.compile(r"[A-Za-z0-9]+(?:[-._'][A-Za-z0-9]+)*|\s+|.")
 CLOSING_MARKS = "，。！？、；：）】》」』…,.!?;:)]}"
+
+
+class ChartVisual(BaseModel):
+    data: ChartData
+    kind: Literal["column", "line"]
+    minimum: float
+    maximum: float
+    major_unit: float
+    grid_color: str
+    text_color: str
 
 
 class Element(BaseModel):
@@ -37,6 +51,15 @@ class Element(BaseModel):
     line_height: int = 0
     bold: bool = False
     editable: EditableText | None = None
+    shape: Literal["rectangle", "ellipse", "arrow"] = "rectangle"
+    radius: int = 0
+    stroke: str | None = None
+    stroke_width: int = 0
+    filled: bool = True
+    font: SlideFont = "Microsoft YaHei"
+    align: Literal["left", "center", "right"] = "left"
+    asset: AssetId | None = None
+    chart: ChartVisual | None = None
 
 
 class Slide(BaseModel):
@@ -81,6 +104,7 @@ def wrap_lines(value: str, font_size: int, width: int) -> list[str]:
 def text(
     value: str, x: int, y: int, width: int, height: int, font_size: int, color: str, *,
     bold: bool = False, editable: EditableText | None = None,
+    font: SlideFont = "Microsoft YaHei", align: Literal["left", "center", "right"] = "left",
 ) -> Element:
     while True:
         lines = wrap_lines(value, font_size, width)
@@ -89,7 +113,7 @@ def text(
             break
         font_size -= 1
     return Element(x=x, y=y, width=width, height=height, color=color, lines=lines,
-                   font_size=font_size, line_height=line_height, bold=bold, editable=editable)
+                   font_size=font_size, line_height=line_height, bold=bold, editable=editable, font=font, align=align)
 
 
 def rectangle(x: int, y: int, width: int, height: int, color: str) -> Element:
@@ -144,6 +168,92 @@ def emu(px: int) -> Emu:
     return Emu(px * 9525)
 
 
+def add_shape(slide, element: Element, position: tuple) -> None:
+    if element.shape == "ellipse":
+        shape_type = MSO_SHAPE.OVAL
+    elif element.shape == "arrow":
+        shape_type = MSO_SHAPE.RIGHT_ARROW
+    else:
+        shape_type = MSO_SHAPE.ROUNDED_RECTANGLE if element.radius else MSO_SHAPE.RECTANGLE
+    shape = slide.shapes.add_shape(shape_type, *position)
+    if element.radius:
+        shape.adjustments[0] = element.radius / min(element.width, element.height)
+    if element.shape == "arrow":
+        shape.adjustments[0] = 0.36
+        shape.adjustments[1] = 0.48
+
+    if element.filled:
+        shape.fill.solid()
+        shape.fill.fore_color.rgb = rgb(element.color)
+    else:
+        shape.fill.background()
+    if element.stroke:
+        shape.line.color.rgb = rgb(element.stroke)
+        shape.line.width = Pt(element.stroke_width * 0.75)
+    else:
+        shape.line.fill.background()
+    shape._element.spPr.append(OxmlElement("a:effectLst"))
+
+
+def add_chart(slide, element: Element, position: tuple, background: str) -> None:
+    visual = element.chart
+    data = visual.data
+    divisor = 100 if data.unit == "%" else 1
+    if data.unit == "%":
+        precision = max(len(f"{value:.6f}".rstrip("0").partition(".")[2]) for value in data.values)
+        number_format = ("0." + "0" * precision if precision else "0") + "%"
+    else:
+        number_format = "General"
+    source = CategoryChartData(number_format=number_format)
+    source.categories = data.labels
+    source.add_series("数值", [value / divisor for value in data.values])
+    kind = XL_CHART_TYPE.LINE_MARKERS if visual.kind == "line" else XL_CHART_TYPE.COLUMN_CLUSTERED
+    chart = slide.shapes.add_chart(kind, *position, source).chart
+    chart.has_title = chart.has_legend = False
+    chart.font.name = element.font
+    chart.font.color.rgb = rgb(visual.text_color)
+    chart.font.size = Pt(12)
+
+    fill = OxmlElement("c:spPr")
+    solid = OxmlElement("a:solidFill")
+    color = OxmlElement("a:srgbClr")
+    color.set("val", background.removeprefix("#"))
+    solid.append(color)
+    fill.append(solid)
+    chart.element.insert_element_before(fill, "c:txPr", "c:externalData")
+
+    chart.category_axis.tick_label_position = XL_TICK_LABEL_POSITION.LOW
+    axis = chart.value_axis
+    axis.minimum_scale = visual.minimum / divisor
+    axis.maximum_scale = visual.maximum / divisor
+    axis.major_unit = visual.major_unit / divisor
+    axis.tick_labels.number_format = number_format
+    axis.tick_labels.number_format_is_linked = False
+    axis.has_major_gridlines = True
+    axis.major_gridlines.format.line.color.rgb = rgb(visual.grid_color)
+    plot = chart.plots[0]
+    plot.has_data_labels = True
+    plot.data_labels.show_value = True
+    plot.data_labels.number_format = number_format
+    plot.data_labels.number_format_is_linked = False
+    plot.data_labels.position = XL_DATA_LABEL_POSITION.ABOVE if visual.kind == "line" else XL_DATA_LABEL_POSITION.OUTSIDE_END
+    plot.data_labels.font.color.rgb = rgb(visual.text_color)
+    plot.data_labels.font.size = Pt(12)
+    series = chart.series[0]
+    if visual.kind == "line":
+        series.smooth = False
+        series.format.line.color.rgb = rgb(element.color)
+        series.format.line.width = Pt(2.25)
+        series.marker.style = XL_MARKER_STYLE.CIRCLE
+        series.marker.size = 6
+        series.marker.format.fill.solid()
+        series.marker.format.fill.fore_color.rgb = rgb(element.color)
+    else:
+        plot.gap_width = 80
+        series.format.fill.solid()
+        series.format.fill.fore_color.rgb = rgb(element.color)
+
+
 def export_pptx(slides: list[Slide], title: str) -> bytes:
     presentation = Presentation()
     presentation.core_properties.title = title
@@ -155,12 +265,14 @@ def export_pptx(slides: list[Slide], title: str) -> bytes:
         slide.background.fill.fore_color.rgb = rgb(page.background)
         for element in page.elements:
             position = (emu(element.x), emu(element.y), emu(element.width), emu(element.height))
+            if element.asset:
+                slide.shapes.add_picture(str(cover_path(element.asset)), *position)
+                continue
+            if element.chart:
+                add_chart(slide, element, position, page.background)
+                continue
             if element.lines is None:
-                shape = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, *position)
-                shape.fill.solid()
-                shape.fill.fore_color.rgb = rgb(element.color)
-                shape.line.fill.background()
-                shape._element.spPr.append(OxmlElement("a:effectLst"))
+                add_shape(slide, element, position)
                 continue
 
             frame = slide.shapes.add_textbox(*position).text_frame
@@ -169,17 +281,18 @@ def export_pptx(slides: list[Slide], title: str) -> bytes:
             frame.word_wrap = False
             for index, line in enumerate(element.lines):
                 paragraph = frame.paragraphs[0] if index == 0 else frame.add_paragraph()
+                paragraph.alignment = {"left": PP_ALIGN.LEFT, "center": PP_ALIGN.CENTER, "right": PP_ALIGN.RIGHT}[element.align]
                 paragraph.line_spacing = Pt(element.line_height * 0.75)
                 paragraph.space_before = paragraph.space_after = Pt(0)
                 run = paragraph.add_run()
                 run.text = line
                 font = run.font
-                font.name = FONT
+                font.name = element.font
                 font.bold = element.bold
                 font.size = Pt(element.font_size * 0.75)
                 font.color.rgb = rgb(element.color)
                 east_asian = OxmlElement("a:ea")
-                east_asian.set("typeface", FONT)
+                east_asian.set("typeface", element.font)
                 run._r.get_or_add_rPr().append(east_asian)
     output = BytesIO()
     presentation.save(output)

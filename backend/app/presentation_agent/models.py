@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import BeforeValidator, Field, StringConstraints, model_validator
 
+from app.presentation_agent.template_types import ChartData, TemplateId, TemplateStyle
 from app.profile_demo.models import Shape
 
 
@@ -13,6 +14,7 @@ MAX_POINT_LENGTH = 220
 MAX_TITLE_LENGTH = 60
 MAX_SUBTITLE_LENGTH = 90
 MAX_SECTION_LENGTH = 36
+CURRENT_DESIGN = 2
 DeckTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_TITLE_LENGTH, pattern=r"^[^\r\n]+$")]
 SectionTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_SECTION_LENGTH, pattern=r"^[^\r\n]+$")]
 Subtitle = Annotated[str, StringConstraints(strip_whitespace=True, max_length=MAX_SUBTITLE_LENGTH, pattern=r"^[^\r\n]*$")]
@@ -20,6 +22,8 @@ ChatText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
 EditValue = Annotated[str, StringConstraints(strip_whitespace=True, max_length=MAX_POINT_LENGTH, pattern=r"^[^\r\n\x00]*$")]
 FieldKey = Annotated[str, StringConstraints(pattern=r"^(?:title|subtitle|agenda|section\.\d|topic\.\d\.\d|point\.\d{1,2}\.\d)$")]
 VersionOrigin = Literal["generated", "manual", "ai"]
+SlideLayout = Literal["mosaic", "paired", "process", "highlight"]
+PageRole = Literal["content", "emphasis"]
 
 
 def fit_slide_point(value: object) -> object:
@@ -73,6 +77,7 @@ class OutlineReply(Shape):
 class GenerationRequest(Shape):
     confirmed_outline: Outline
     history: list[Message] = Field(default_factory=list, max_length=12)
+    template_id: TemplateId | None = None
 
 
 class PageCopy(Shape):
@@ -88,11 +93,22 @@ class PresentationDocument(Shape):
     outline: Outline
     agenda_title: SectionTitle = "目录"
     points: list[Annotated[list[SlidePoint], Field(min_length=2, max_length=4)]]
+    design_version: Literal[1, 2] = 1
+    page_layouts: list[SlideLayout] | None = None
+    page_roles: list[PageRole] | None = None
+    template: TemplateStyle | None = None
+    charts: dict[int, ChartData] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def check_content_pages(self) -> "PresentationDocument":
         if len(self.points) != sum(len(section.topics) for section in self.outline.sections):
             raise ValueError("正文页数必须与大纲一致。")
+        if self.page_layouts is not None and len(self.page_layouts) != len(self.points):
+            raise ValueError("每张正文页必须有对应的版式。")
+        if self.page_roles is not None and len(self.page_roles) != len(self.points):
+            raise ValueError("每张正文页必须有对应的页面用途。")
+        if any(not 3 <= page <= len(self.points) + 2 for page in self.charts):
+            raise ValueError("图表必须关联到已有的正文页。")
         return self
 
 
@@ -165,6 +181,11 @@ class SaveOutline(RevisionedRequest):
 
 class ConfirmOutline(RevisionedRequest):
     confirmed_outline: Outline
+    template_id: TemplateId
+
+
+class ApplyTemplate(RevisionedRequest):
+    template_id: TemplateId | None = None
 
 
 class WorkspaceMessage(RevisionedRequest):

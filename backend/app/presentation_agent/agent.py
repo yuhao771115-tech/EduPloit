@@ -5,11 +5,13 @@ import re
 
 from fastapi import HTTPException
 
+from app.presentation_agent.chart_input import charts_from_history
 from app.presentation_agent.models import (
     MAX_CONTENT_SLIDES,
     PAGES_PER_BATCH,
     DeckCopy,
     GenerationRequest,
+    Message,
     OutlineReply,
     OutlineRequest,
     PresentationDocument,
@@ -28,6 +30,7 @@ OUTLINE_PROMPT = """你是 EduPloit 的演示文稿策划助手。根据用户�
 每个部分的 topics 是一组正文页的小标题。小标题应说明该页讲什么，避免同义重复和宽泛套话。
 总页数为封面一页、目录一页和每个小标题一页。尽量满足用户给出的总页数，允许 3–20 页。
 输入包含 required_content_pages 时，所有 sections 的 topics 数量之和必须严格等于这个值。
+chart_pages 是用户提供图表数据的成稿页码，封面是第 1 页。对这些正文页安排与数据主题相符的小标题。回复描述大纲即可，不要声称已生成或嵌入图表。
 各部分至少一个小标题，最多六个部分，所有小标题合计最多十八个。用户只要求修改一部分时保留其余大纲。
 用户只问大纲相关问题时可以仅答复并将 outline 设为 null。当前大纲是学生可能亲自编辑过的最新版本。
 保持用户指定的语言和术语。只返回符合格式的 JSON。"""
@@ -36,6 +39,8 @@ COPY_PROMPT = """你是 EduPloit 的演示文稿撰稿助手。输入包含学�
 为 requested_pages 中每个 page 生成 2–4 条可直接展示的要点，通常每条 30–50 字，最多 100 字。
 outline 用于了解全稿结构。只生成 requested_pages 中的页，保留其中的全稿页号，避免重复讲解其他页的小标题。
 不在 points 重复小标题或目录。不要更换页号，不要增删页。优先使用用户给出的事实与材料，避免捏造数据和来源。
+涉及项目实施、测试结果、性能、准确率、用户反馈时，只有用户明确提供的事实和数值才可作为已完成的结果。
+缺少实际数据时，描述待验证的指标、测试方法或目标。不要补写通过率、数量、日期、缺陷记录、部署情况或评审结论。
 如果主题适合示例或步骤，可给清楚且可验证的示例。结论有适用条件时，把关键条件写清楚。遵循已确认大纲的语言。只返回符合格式的 JSON。"""
 
 TOTAL_PAGES = re.compile(r"(?:总计|总共|一共|共|总页数\s*(?:为|改为|设为)?|做一份|制作一份|生成一份)\s*(\d{1,3})\s*页")
@@ -47,6 +52,8 @@ async def plan_outline(request: OutlineRequest) -> OutlineReply:
         candidates.extend(item.content for item in reversed(request.history) if item.role == "user")
     match = next((match for text in candidates if (match := TOTAL_PAGES.search(text))), None)
     payload = request.model_dump()
+    history = [*request.history, Message(role="user", content=request.message)]
+    payload["chart_pages"] = sorted(charts_from_history(history, int(match[1]) if match else MAX_CONTENT_SLIDES + 2))
     if match is None:
         return await request_json(OUTLINE_PROMPT, payload, OutlineReply, 2300)
 

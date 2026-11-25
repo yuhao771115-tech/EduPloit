@@ -1,3 +1,5 @@
+import asyncio
+from contextlib import asynccontextmanager
 from typing import Literal
 
 from fastapi import FastAPI, Response
@@ -7,17 +9,34 @@ from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.algorithm_agent.router import router as algorithm_router
 from app.database import get_engine
 from app.learning_chat.router import router as learning_chat_router
+from app.media_agent.router import router as media_router
+from app.media_agent.worker import poll_media_jobs
 from app.presentation_agent.router import router as presentation_router
 from app.profile_demo.router import router as profile_demo_router
+from app.prompt_refinement import router as prompt_refinement_router
 from app.settings import get_settings
 
 
-app = FastAPI(title="EduPloit API")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    worker = asyncio.create_task(poll_media_jobs())
+    try:
+        yield
+    finally:
+        worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)
+
+
+app = FastAPI(title="EduPloit API", lifespan=lifespan)
 app.include_router(profile_demo_router)
+app.include_router(algorithm_router)
 app.include_router(learning_chat_router)
 app.include_router(presentation_router)
+app.include_router(media_router)
+app.include_router(prompt_refinement_router)
 redis_client = Redis.from_url(
     get_settings().redis_url,
     socket_connect_timeout=2,
