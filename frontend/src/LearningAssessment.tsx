@@ -17,8 +17,14 @@ type Assessment = { axes: Score[] };
 function Radar({ axes }: { axes: Assessment["axes"] }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
-    const ctx = canvas.current?.getContext("2d");
+    const element = canvas.current;
+    if (!element) return;
+    const ctx = element.getContext("2d");
     if (!ctx) return;
+    const theme = getComputedStyle(element);
+    const accent = theme.getPropertyValue("--blue").trim();
+    const muted = theme.getPropertyValue("--muted").trim();
+    const grid = theme.getPropertyValue("--line").trim();
     ctx.setTransform(2, 0, 0, 2, 0, 0);
     ctx.clearRect(0, 0, 400, 290);
 
@@ -34,10 +40,10 @@ function Radar({ axes }: { axes: Assessment["axes"] }) {
       dimensions.forEach((_, index) => ctx.lineTo(...point(index, radius * ratio)));
       ctx.closePath();
       if (ratio === 1) {
-        ctx.fillStyle = "#f4f7ff";
+        ctx.fillStyle = theme.getPropertyValue("--canvas").trim();
         ctx.fill();
       }
-      ctx.strokeStyle = "#d8e2f6";
+      ctx.strokeStyle = grid;
       ctx.lineWidth = 1;
       ctx.stroke();
     }
@@ -51,7 +57,7 @@ function Radar({ axes }: { axes: Assessment["axes"] }) {
       ctx.moveTo(x, y);
       ctx.lineTo(...point(index, radius));
       ctx.stroke();
-      ctx.fillStyle = "#465779";
+      ctx.fillStyle = muted;
       ctx.fillText(label, ...point(index, radius + 24));
     });
 
@@ -59,7 +65,7 @@ function Radar({ axes }: { axes: Assessment["axes"] }) {
       ctx.beginPath();
       scores.forEach((score, index) => ctx.lineTo(...point(index, radius * score / 100)));
       ctx.closePath();
-      ctx.fillStyle = "#dae6ff";
+      ctx.fillStyle = theme.getPropertyValue("--accent-soft").trim();
       ctx.fill();
     }
     scores.forEach((score, index) => {
@@ -71,13 +77,13 @@ function Radar({ axes }: { axes: Assessment["axes"] }) {
         ctx.beginPath();
         ctx.moveTo(...location);
         ctx.lineTo(...point(next, radius * nextScore / 100));
-        ctx.strokeStyle = "#315dd6";
+        ctx.strokeStyle = accent;
         ctx.lineWidth = 2;
         ctx.stroke();
       }
       ctx.beginPath();
       ctx.arc(...location, 3.5, 0, Math.PI * 2);
-      ctx.fillStyle = "#315dd6";
+      ctx.fillStyle = accent;
       ctx.fill();
     });
   }, [axes]);

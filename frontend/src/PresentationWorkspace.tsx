@@ -6,6 +6,7 @@ import { isComplete, OutlineEditor } from "./PresentationOutlineEditor";
 import { PresentationPreview } from "./PresentationPreview";
 import { PresentationTemplatePicker } from "./PresentationTemplatePicker";
 import { PromptInput } from "./PromptInput";
+import { WorkspaceHeader } from "./WorkspaceHeader";
 import type { Conversation, Deck, Outline, Template, TemplateOption, TextDraft, Workspace } from "./presentationTypes";
 
 const api = "/presentation";
@@ -219,16 +220,16 @@ export function PresentationWorkspace({ active, onSessionExpired }: { active: bo
 
   return (
     <main className="workspace presentation-workspace">
-      <header className="presentation-header">
-        <h1>PPT生成智能体</h1>
-        <div className="presentation-tools">
+      <WorkspaceHeader title="PPT生成智能体" tone="create" size="compact"
+        description="从主题与听众出发，编辑大纲、选择模板并预览成稿。"
+        actions={<div className="presentation-tools">
           <button className="secondary" type="button" disabled={locked} onClick={newConversation}>＋ 新对话</button>
           <button className="secondary" type="button" disabled={locked} aria-expanded={historyOpen} aria-controls="ppt-history"
             onClick={() => {
               setHistoryOpen(!historyOpen);
               if (!historyOpen) void loadHistory();
             }}>历史记录</button>
-          <Link className="inline-link" to="/agents">返回智能体工具</Link>
+          <Link className="secondary workspace-hero-link" to="/agents">返回智能体工具</Link>
           {historyOpen && <aside className="card presentation-history" id="ppt-history" aria-label="PPT 历史记录">
             {error?.area === "history" && <p className="error" role="alert">{error.text}</p>}
             {!conversations.length && <p className="profile-muted">{busy === "history" ? "正在读取…" : "开始对话后，记录会出现在这里。"}</p>}
@@ -241,8 +242,7 @@ export function PresentationWorkspace({ active, onSessionExpired }: { active: bo
               </button>
             ))}
           </aside>}
-        </div>
-      </header>
+        </div>} />
       <div className="presentation-layout">
         <section className="card presentation-chat" aria-labelledby="presentation-chat-title">
           <h2 id="presentation-chat-title">需求对话</h2>

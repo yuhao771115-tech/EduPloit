@@ -1,4 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
+from threading import Barrier
 from unittest import TestCase
 from unittest.mock import patch
 from uuid import uuid4
@@ -171,3 +173,81 @@ class LearningChatTests(TestCase):
         self.assertEqual(history[0]["attachments"], attachments)
         self.assertEqual(history[-1]["content"], "It is the past tense of write.")
         self.assertEqual(self.client.get(self.base + "/chat/tutor/threads").json(), [])
+
+    def test_custom_agents_use_saved_roles_and_isolate_histories(self) -> None:
+        agents_url = self.base + "/custom-agents"
+        threads_url = self.base + "/chat/custom/threads"
+        self.assertEqual(self.client.get(agents_url).json(), [])
+        self.assertEqual(self.client.get(threads_url).status_code, 422)
+        self.assertEqual(self.client.post(agents_url, json={"name": " ", "role_prompt": "背景"}).status_code, 422)
+
+        first_creation = self.client.post(agents_url, json={
+            "name": "  情绪支持伙伴  ", "role_prompt": "先倾听，再提一个开放问题。", "greeting": "你好，今天想聊聊什么？",
+        })
+        self.assertEqual(first_creation.status_code, 201, first_creation.text)
+        first = first_creation.json()
+        self.assertEqual(first["name"], "情绪支持伙伴")
+        second = self.client.post(agents_url, json={"name": "阅读搭档", "role_prompt": "讨论书里的观点。"}).json()
+        self.assertCountEqual([entry["id"] for entry in self.client.get(agents_url).json()], [first["id"], second["id"]])
+
+        first_scope = {"agent_id": first["id"]}
+        second_scope = {"agent_id": second["id"]}
+        thread = self.client.post(threads_url, params=first_scope)
+        self.assertEqual(thread.status_code, 201, thread.text)
+        entry_url = f"{threads_url}/{thread.json()['id']}"
+        self.assertEqual(self.client.get(entry_url, params=second_scope).status_code, 404)
+        self.assertEqual(self.client.get(self.base + "/chat/study/threads", params=first_scope).status_code, 422)
+        payload = {"request_id": str(uuid4()), "message": "最近准备考试有点紧张。"}
+        self.assertEqual(self.client.post(entry_url + "/turns", params=first_scope, data=payload,
+                                          files={"files": ("file.txt", b"notes")}).status_code, 422)
+
+        with patch("app.learning_chat.router.generate_reply", side_effect=["哪件事让你最紧张？", "我们可以一起梳理。"]) as reply:
+            response = self.client.post(entry_url + "/turns", params=first_scope, data=payload)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertIn(first["role_prompt"], reply.await_args.kwargs["additional_instructions"])
+            self.assertEqual(self.client.post(entry_url + "/turns", params=first_scope, data=payload).json(), response.json())
+            change = self.client.put(f"{agents_url}/{first['id']}", json={"name": "支持伙伴", "role_prompt": "用两句话回答。"})
+            self.assertEqual(change.status_code, 200, change.text)
+            self.assertEqual(self.client.get(f"{agents_url}/{first['id']}").json()["name"], "支持伙伴")
+            follow_up = {"request_id": str(uuid4()), "message": "怕时间不够。"}
+            self.assertEqual(self.client.post(entry_url + "/turns", params=first_scope, data=follow_up).status_code, 200)
+            self.assertIn("用两句话回答。", reply.await_args.kwargs["additional_instructions"])
+            self.assertEqual(reply.await_args.args[2], [(payload["message"], "哪件事让你最紧张？")])
+
+        self.assertEqual(len(self.client.get(entry_url, params=first_scope).json()["messages"]), 4)
+        self.assertEqual(self.client.get(threads_url, params=second_scope).json(), [])
+        stranger = self.enterContext(TestClient(app))
+        self.assertEqual(stranger.get(agents_url).status_code, 401)
+        self.sign_in(stranger, "other-custom-student")
+        self.assertEqual(stranger.get(agents_url).json(), [])
+        self.assertEqual(stranger.get(f"{agents_url}/{first['id']}").status_code, 404)
+        self.assertEqual(stranger.put(f"{agents_url}/{first['id']}", json={"name": "他人角色", "role_prompt": "他人提示词"}).status_code, 404)
+        self.assertEqual(stranger.get(entry_url, params=first_scope).status_code, 404)
+
+    def test_custom_agent_slots_are_limited_and_edits_keep_creation_order(self) -> None:
+        url = self.base + "/custom-agents"
+
+        def create(name: str):
+            return self.client.post(url, json={"name": name, "role_prompt": "帮助我复习。"})
+
+        first = create("第一个")
+        second = create("第二个")
+        self.assertEqual((first.status_code, second.status_code), (201, 201))
+        barrier = Barrier(2, timeout=5)
+
+        def try_last_slot(name: str):
+            barrier.wait()
+            return create(name)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(try_last_slot, ["请求 A", "请求 B"]))
+        self.assertCountEqual([response.status_code for response in responses], [201, 409])
+        third = next(response.json() for response in responses if response.status_code == 201)
+        self.assertEqual(create("超出上限").status_code, 409)
+
+        ids = [first.json()["id"], second.json()["id"], third["id"]]
+        edited = self.client.put(f"{url}/{ids[0]}", json={"name": "第一个已修改", "role_prompt": "练习新题目。"})
+        self.assertEqual(edited.status_code, 200, edited.text)
+        items = self.client.get(url).json()
+        self.assertEqual([agent["id"] for agent in items], ids)
+        self.assertEqual(items[0]["name"], "第一个已修改")

@@ -12,16 +12,17 @@ from app.profile_demo.qwen import request_json
 
 
 router = APIRouter(prefix="/api/profile-demo", tags=["prompt-refinement"])
-Scope = Literal["study", "tutor", "english", "presentation", "presentation_revision", "image", "video"]
+Scope = Literal["study", "tutor", "english", "custom", "presentation", "presentation_revision", "image", "video"]
 SignedInAccount = Annotated[Account, Depends(require_account)]
 MAX_LENGTH = {
-    "study": 4000, "tutor": 4000, "english": 4000, "presentation": 2000, "presentation_revision": 2000,
+    "study": 4000, "tutor": 4000, "english": 4000, "custom": 4000, "presentation": 2000, "presentation_revision": 2000,
     "image": IMAGE_LIMIT, "video": VIDEO_LIMIT,
 }
 GUIDANCE = {
     "study": "整理学习主题、现有困惑和期望的讲解形式。保留用户明确给出的学习基础与要求。",
     "tutor": "整理课程问题、需要解释的步骤和答疑方式。保留对资料的引用，切勿声称已阅读附件。",
     "english": "整理用户提出的英语练习请求。保留需批改或引用的英文原句、场景和希望使用的解释语言。",
+    "custom": "整理用户的对话草稿，保留原有问题、观点、称呼与表达语气。",
     "presentation": "整理主题、听众、用途、用户已给出的总页数、内容范围和风格。保留明确的页数，勿自行规定时长或必讲章节。",
     "presentation_revision": "识别用户指定的页码、标题、原文和修改范围。保持与当前成稿的关系。",
     "image": "把要求写成一段可生成图片的描述，组织主体、场景、构图、光线和风格。保留用户指定的文字。",

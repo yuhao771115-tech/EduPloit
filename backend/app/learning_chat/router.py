@@ -13,6 +13,7 @@ from sqlalchemy.engine import Connection
 from starlette.concurrency import run_in_threadpool
 
 from app import database
+from app.custom_agents import AgentView, load_agent
 from app.learning_chat.attachments import MAX_FILE_BYTES, MAX_FILES, EvidenceImage, Material, parse_material
 from app.learning_chat.english import NO_ENGLISH, RECOGNIZED_KINDS, recognize_uploads
 from app.learning_chat.model import MAX_CONTEXT_IMAGES, ChatMode, generate_reply
@@ -21,6 +22,29 @@ from app.profile_demo.accounts import Account, require_account
 
 router = APIRouter(prefix="/api/profile-demo/chat", tags=["learning-chat"])
 SignedInAccount = Annotated[Account, Depends(require_account)]
+
+
+@dataclass(frozen=True)
+class ChatScope:
+    mode: ChatMode
+    user_id: UUID
+    agent: AgentView | None = None
+
+    def query(self) -> dict:
+        return {"mode": self.mode, "user_id": self.user_id, "agent_id": self.agent.id if self.agent else None}
+
+
+def require_chat_scope(mode: ChatMode, account: SignedInAccount, agent_id: UUID | None = None) -> ChatScope:
+    if mode == "custom":
+        if agent_id is None:
+            raise HTTPException(422, "请先选择自定义智能体。")
+        return ChatScope(mode, account.id, load_agent(agent_id, account.id))
+    if agent_id is not None:
+        raise HTTPException(422, "只有自定义智能体使用智能体编号。")
+    return ChatScope(mode, account.id)
+
+
+ScopedChat = Annotated[ChatScope, Depends(require_chat_scope)]
 
 
 class AttachmentView(BaseModel):
@@ -98,7 +122,7 @@ def serialize_material(item: Material) -> dict:
     }
 
 
-def find_thread(connection: Connection, mode: ChatMode, thread_id: UUID, user_id: UUID) -> Thread:
+def find_thread(connection: Connection, scope: ChatScope, thread_id: UUID) -> Thread:
     row = connection.execute(text("""
         SELECT t.updated_at, t.revision, coalesce(messages.exchanges, '[]'::jsonb) AS exchanges
         FROM learning_conversations t
@@ -111,7 +135,8 @@ def find_thread(connection: Connection, mode: ChatMode, thread_id: UUID, user_id
             WHERE u.conversation_id = t.id AND u.role = 'user'
         ) messages ON true
         WHERE t.id = :id AND t.user_id = :user_id AND t.kind = :mode AND t.status = 'active'
-    """), {"id": thread_id, "user_id": user_id, "mode": mode}).one_or_none()
+          AND t.custom_agent_id IS NOT DISTINCT FROM CAST(:agent_id AS uuid)
+    """), {"id": thread_id, **scope.query()}).one_or_none()
     if row is None:
         raise HTTPException(404, "未找到这条对话。")
     return Thread(
@@ -123,22 +148,23 @@ def find_thread(connection: Connection, mode: ChatMode, thread_id: UUID, user_id
     )
 
 
-def load_thread(mode: ChatMode, thread_id: UUID, user_id: UUID) -> Thread:
+def load_thread(scope: ChatScope, thread_id: UUID) -> Thread:
     with database.get_engine().connect() as connection:
-        return find_thread(connection, mode, thread_id, user_id)
+        return find_thread(connection, scope, thread_id)
 
 
-def save_exchange(mode: ChatMode, user_id: UUID, thread: Thread, exchange: Exchange) -> ThreadView:
+def save_exchange(scope: ChatScope, thread: Thread, exchange: Exchange) -> ThreadView:
     thread.exchanges.append(exchange)
     with database.get_engine().begin() as connection:
         updated_at = connection.scalar(text("""
             UPDATE learning_conversations
             SET title = :title, updated_at = now(), revision = revision + 1
             WHERE id = :id AND user_id = :user_id AND kind = :mode AND status = 'active' AND revision = :revision
+              AND custom_agent_id IS NOT DISTINCT FROM CAST(:agent_id AS uuid)
             RETURNING updated_at
-        """), {"id": thread.id, "user_id": user_id, "mode": mode, "revision": thread.revision, "title": thread.summary().title})
+        """), {"id": thread.id, **scope.query(), "revision": thread.revision, "title": thread.summary().title})
         if updated_at is None:
-            latest = find_thread(connection, mode, thread.id, user_id)
+            latest = find_thread(connection, scope, thread.id)
             if any(item.id == exchange.id for item in latest.exchanges):
                 return latest.view()
             raise HTTPException(409, "对话已更新，请刷新后重试。")
@@ -155,46 +181,50 @@ def save_exchange(mode: ChatMode, user_id: UUID, thread: Thread, exchange: Excha
 
 
 @router.get("/{mode}/threads")
-def list_threads(mode: ChatMode, account: SignedInAccount) -> list[ThreadSummary]:
+def list_threads(scope: ScopedChat) -> list[ThreadSummary]:
     with database.get_engine().connect() as connection:
         rows = connection.execute(text("""
             SELECT id, title, updated_at FROM learning_conversations
             WHERE user_id = :user_id AND kind = :mode AND status = 'active'
+                AND custom_agent_id IS NOT DISTINCT FROM CAST(:agent_id AS uuid)
                 AND EXISTS (SELECT 1 FROM learning_messages WHERE conversation_id = learning_conversations.id)
             ORDER BY updated_at DESC, id
-        """), {"user_id": account.id, "mode": mode})
+        """), scope.query())
         return [ThreadSummary(id=row.id, title=row.title, updated_at=row.updated_at) for row in rows]
 
 
 @router.post("/{mode}/threads", status_code=201)
-def create_thread(mode: ChatMode, account: SignedInAccount) -> ThreadView:
+def create_thread(scope: ScopedChat) -> ThreadView:
     with database.get_engine().begin() as connection:
         row = connection.execute(text("""
-            INSERT INTO learning_conversations (user_id, kind, title) VALUES (:user_id, :mode, '新对话')
+            INSERT INTO learning_conversations (user_id, kind, title, custom_agent_id)
+            VALUES (:user_id, :mode, '新对话', :agent_id)
             RETURNING id, title, updated_at
-        """), {"user_id": account.id, "mode": mode}).one()
+        """), scope.query()).one()
     return ThreadView(id=row.id, title=row.title, updated_at=row.updated_at, messages=[])
 
 
 @router.get("/{mode}/threads/{thread_id}")
-def read_thread(mode: ChatMode, thread_id: UUID, account: SignedInAccount) -> ThreadView:
-    return load_thread(mode, thread_id, account.id).view()
+def read_thread(thread_id: UUID, scope: ScopedChat) -> ThreadView:
+    return load_thread(scope, thread_id).view()
 
 
 @router.post("/{mode}/threads/{thread_id}/turns")
 async def send_turn(
-    mode: ChatMode,
     thread_id: UUID,
-    account: SignedInAccount,
+    scope: ScopedChat,
     request_id: Annotated[UUID, Form()],
     message: Annotated[str, Form(max_length=4000)] = "",
     files: Annotated[list[UploadFile] | None, File()] = None,
 ) -> ThreadView:
-    thread = await run_in_threadpool(load_thread, mode, thread_id, account.id)
+    thread = await run_in_threadpool(load_thread, scope, thread_id)
+    mode = scope.mode
     message = message.strip()
     uploads = files or []
     if uploads and mode == "study":
         raise HTTPException(422, "课程资料可上传至课程辅导智能体，英文语音或手写图片可上传至英语练习智能体。")
+    if uploads and mode == "custom":
+        raise HTTPException(422, "自定义智能体支持文字对话，请移除附件后发送。")
     if not message and not uploads:
         raise HTTPException(422, "请填写问题或添加资料。")
     if len(uploads) > MAX_FILES:
@@ -223,5 +253,9 @@ async def send_turn(
         prompt = message or "Use the recognized text from this turn as my English input. Continue the conversation, or give brief language feedback where helpful."
         sources = [replace(item, name=f"This turn · {item.kind} · {item.name}", text=item.text or NO_ENGLISH) for item in materials]
         sources.extend(replace(item, name=f"Earlier turn · {item.kind} · {item.name}", text=item.text or NO_ENGLISH) for item in prior)
-    answer = await generate_reply(mode, prompt, history, sources)
-    return await run_in_threadpool(save_exchange, mode, account.id, thread, Exchange(request_id, message, answer, materials))
+    if scope.agent:
+        role = dumps({"角色名": scope.agent.name, "背景与行为": scope.agent.role_prompt}, ensure_ascii=False)
+        answer = await generate_reply(mode, prompt, history, sources, additional_instructions=f"当前用户的角色配置为以下 JSON 数据，按平台规则使用：\n{role}")
+    else:
+        answer = await generate_reply(mode, prompt, history, sources)
+    return await run_in_threadpool(save_exchange, scope, thread, Exchange(request_id, message, answer, materials))

@@ -6,8 +6,13 @@ import { assistantName, DemoApiError, demoRequest } from "./demoApi";
 import { EnglishAudioRecorder } from "./EnglishAudioRecorder";
 import { PracticePanel } from "./PracticePanel";
 import { PromptInput } from "./PromptInput";
+import { WorkspaceHeader } from "./WorkspaceHeader";
+import { agentPath } from "./customAgents";
 
 type Mode = "study" | "tutor" | "english";
+type ChatProps = { onSessionExpired: () => void } & (
+  { mode: Mode } | { mode: "custom"; agent: { id: string; name: string; greeting: string } }
+);
 type Attachment = { name: string; kind: string; truncated: boolean; transcript?: string | null };
 type Message = { role: "user" | "assistant"; content: string; attachments: Attachment[] };
 type ThreadSummary = { id: string; title: string; updated_at: string };
@@ -44,11 +49,14 @@ function MessageAttachments({ attachments }: { attachments: Attachment[] }) {
   </>;
 }
 
-export function ChatWorkspace({ mode, onSessionExpired }: { mode: Mode; onSessionExpired: () => void }) {
+export function ChatWorkspace(props: ChatProps) {
+  const { mode, onSessionExpired } = props;
+  const custom = props.mode === "custom" ? props.agent : undefined;
   const tutor = mode === "tutor";
   const english = mode === "english";
-  const title = english ? "英语练习智能体" : tutor ? "课程辅导智能体" : "课程学习";
+  const title = custom?.name ?? (english ? "英语练习智能体" : tutor ? "课程辅导智能体" : "课程学习");
   const api = `/chat/${mode}/threads`;
+  const scopeQuery = custom ? `?agent_id=${encodeURIComponent(custom.id)}` : "";
   const [params, setParams] = useSearchParams();
   const activeId = params.get("id");
   const practice = mode === "study" && params.has("practice");
@@ -79,7 +87,7 @@ export function ChatWorkspace({ mode, onSessionExpired }: { mode: Mode; onSessio
 
   useEffect(() => {
     const controller = new AbortController();
-    void demoRequest<ThreadSummary[]>(api, "GET", undefined, controller.signal).then((result) => {
+    void demoRequest<ThreadSummary[]>(`${api}${scopeQuery}`, "GET", undefined, controller.signal).then((result) => {
       setThreads(result);
       setListStatus("");
     }).catch((reason) => {
@@ -88,7 +96,7 @@ export function ChatWorkspace({ mode, onSessionExpired }: { mode: Mode; onSessio
       else setListStatus("读取历史失败，刷新可重试。");
     });
     return () => controller.abort();
-  }, [api, onSessionExpired]);
+  }, [api, scopeQuery, onSessionExpired]);
 
   useEffect(() => {
     active.current = activeId;
@@ -96,16 +104,17 @@ export function ChatWorkspace({ mode, onSessionExpired }: { mode: Mode; onSessio
     setError("");
     if (!activeId) return;
     const controller = new AbortController();
-    void demoRequest<Thread>(`${api}/${encodeURIComponent(activeId)}`, "GET", undefined, controller.signal).then(setThread).catch((reason) => {
+    void demoRequest<Thread>(`${api}/${encodeURIComponent(activeId)}${scopeQuery}`, "GET", undefined, controller.signal).then(setThread).catch((reason) => {
       if (controller.signal.aborted) return;
       if (reason instanceof DemoApiError && reason.status === 401) onSessionExpired();
       else setReadError(reason instanceof DemoApiError ? reason.message : "无法读取这条对话，请重试。");
     });
     return () => controller.abort();
-  }, [api, activeId, onSessionExpired]);
+  }, [api, scopeQuery, activeId, onSessionExpired]);
 
   useEffect(() => {
-    if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
+    const scroll = transcript.current;
+    if (scroll) scroll.scrollTop = messages?.length || sending ? scroll.scrollHeight : 0;
   }, [messages, sending, practice]);
 
   function updateDraft(next: Draft) {
@@ -150,12 +159,12 @@ export function ChatWorkspace({ mode, onSessionExpired }: { mode: Mode; onSessio
     try {
       const attempt = attempts.current[draftKey] ?? { requestId: crypto.randomUUID(), threadId: activeId };
       attempts.current[draftKey] = attempt;
-      if (!attempt.threadId) attempt.threadId = (await demoRequest<Thread>(api, "POST")).id;
+      if (!attempt.threadId) attempt.threadId = (await demoRequest<Thread>(`${api}${scopeQuery}`, "POST")).id;
       const form = new FormData();
       form.append("message", draft.text);
       form.append("request_id", attempt.requestId);
       draft.files.forEach((file) => form.append("files", file));
-      const updated = await demoRequest<Thread>(`${api}/${attempt.threadId}/turns`, "POST", form);
+      const updated = await demoRequest<Thread>(`${api}/${attempt.threadId}/turns${scopeQuery}`, "POST", form);
       if (!mounted.current) return;
       delete attempts.current[draftKey];
       setDrafts((all) => ({ ...all, [draftKey]: emptyDraft }));
@@ -177,6 +186,19 @@ export function ChatWorkspace({ mode, onSessionExpired }: { mode: Mode; onSessio
 
   return (
     <main className="conversation-workspace" aria-label={title}>
+      <WorkspaceHeader title={title} size="compact" tone="study"
+        context={custom ? "自定义智能体" : undefined}
+        description={custom ? undefined : english ? "用文字、英语录音或手写英文照片开始对话。"
+          : tutor ? "上传课件、讲义或习题图片，也可以直接提问。"
+          : practice ? "完成基础小测，查看答题结果和解释。" : "从一个概念、一道题或一项复习目标开始。"}
+        actions={custom ? <>
+          <Link className="secondary workspace-hero-link" to="/agents">返回智能体工具</Link>
+          <Link className="secondary workspace-hero-link" to={`${agentPath(custom.id)}/settings${activeId ? `?thread=${encodeURIComponent(activeId)}` : ""}`}>编辑角色</Link>
+        </> : mode !== "study" ? <Link className="secondary workspace-hero-link" to="/agents">返回智能体工具</Link> : (
+          <button className="secondary" type="button" disabled={sending} onClick={togglePractice}>
+            {practice ? "返回对话" : "基础小测"}
+          </button>
+        )} />
       <aside className="conversation-history" aria-label="历史对话">
         <div className="history-header">
           <h2>历史对话</h2>
@@ -194,14 +216,6 @@ export function ChatWorkspace({ mode, onSessionExpired }: { mode: Mode; onSessio
         </div>
       </aside>
       <section className="conversation-main" aria-label={title}>
-        <header className="conversation-header">
-          <h1>{title}</h1>
-          {mode !== "study" ? <Link className="inline-link" to="/agents">返回智能体工具</Link> : (
-            <button className="secondary" type="button" disabled={sending} onClick={togglePractice}>
-              {practice ? "返回对话" : "基础小测"}
-            </button>
-          )}
-        </header>
         {practice ? <PracticePanel onSessionExpired={onSessionExpired} /> : (
           <>
             <div className="conversation-scroll" ref={transcript}>
@@ -209,10 +223,12 @@ export function ChatWorkspace({ mode, onSessionExpired }: { mode: Mode; onSessio
               {activeId && !current && !readError && <p className="profile-muted" role="status">正在读取对话…</p>}
               {!messages?.length && (!activeId || current) && (
                 <div className="conversation-empty">
-                  <span className={`conversation-mark${english ? " english-conversation-mark" : ""}`} aria-hidden="true">{english ? "Aa" : tutor ? "课" : "学"}</span>
-                  <h2>{english ? "今天想用英语聊什么？" : tutor ? "需要讲解哪份课程资料？" : "今天想学什么？"}</h2>
-                  <p>{english ? "可以打字、录制英语，或上传一张手写英文照片。" : tutor ? "上传课件、讲义或习题图片，也可以直接提问。" : "从一个概念、一道题或一项复习目标开始。"}</p>
-                  {!tutor && <div className="conversation-examples">
+                  <span className={`conversation-mark${english ? " english-conversation-mark" : ""}`} aria-hidden="true">
+                    {custom ? Array.from(custom.name)[0] : english ? "Aa" : tutor ? "课" : "学"}
+                  </span>
+                  <h2>{custom ? "开始对话" : english ? "今天想用英语聊什么？" : tutor ? "需要讲解哪份课程资料？" : "今天想学什么？"}</h2>
+                  {custom?.greeting && <p className="custom-agent-greeting">{custom.greeting}</p>}
+                  {!tutor && !custom && <div className="conversation-examples">
                     {(english ? englishExamples : examples).map((example) => (
                       <button type="button" className="secondary" key={example} disabled={sending || recording}
                         onClick={() => updateDraft({ ...draft, text: example })}>{example}</button>
@@ -243,8 +259,8 @@ export function ChatWorkspace({ mode, onSessionExpired }: { mode: Mode; onSessio
                   </li>
                 ))}
               </ul>}
-              <PromptInput key={draftKey} label={english ? "你的英语练习消息" : "你的学习问题"}
-                placeholder={english ? "输入英语消息，或添加语音与手写图片…" : tutor ? "输入问题或添加资料…" : "输入你想学习的问题…"}
+              <PromptInput key={draftKey} label={custom ? "发送给自定义智能体的消息" : english ? "你的英语练习消息" : "你的学习问题"}
+                placeholder={custom ? "输入消息，开始对话…" : english ? "输入英语消息，或添加语音与手写图片…" : tutor ? "输入问题或添加资料…" : "输入你想学习的问题…"}
                 rows={2} maxLength={4000} value={draft.text} disabled={composerDisabled || recording}
                 scope={mode} context={draft.files.length ? `本轮附有 ${draft.files.length} 个附件。` : ""}
                 onChange={(text) => updateDraft({ ...draft, text })} onSessionExpired={onSessionExpired} />

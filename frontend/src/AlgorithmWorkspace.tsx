@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import Markdown from "react-markdown";
 import { Link, useSearchParams } from "react-router";
 import { DemoApiError, demoRequest } from "./demoApi";
+import { WorkspaceHeader } from "./WorkspaceHeader";
 import "./algorithmWorkspace.css";
 
 type Language = "python" | "cpp";
@@ -359,18 +360,17 @@ export function AlgorithmWorkspace(props: AccountProps) {
   const [params, setParams] = useSearchParams();
   const language: Language = params.get("language") === "cpp" ? "cpp" : "python";
   return <main className="workspace algorithm-workspace">
-    <header className="intro algorithm-intro">
-      <Link to="/agents" className="inline-link">‹ 智能体工具</Link>
-      <h1>算法练习智能体</h1>
-      <fieldset className="algorithm-languages">
-        <legend>编程语言</legend>
-        {(["python", "cpp"] as const).map((option) => <label key={option}>
-          <input type="radio" name="algorithm-language" checked={option === language}
-            onChange={() => setParams({ language: option }, { replace: true })} />
-          {languageName[option]}
-        </label>)}
-      </fieldset>
-    </header>
+    <WorkspaceHeader title="算法练习智能体" size="compact" tone="study"
+      description="按测评结果练题，提交代码并向算法教练提问。"
+      actions={<Link to="/agents" className="secondary workspace-hero-link">返回智能体工具</Link>} />
+    <fieldset className="algorithm-languages">
+      <legend>编程语言</legend>
+      {(["python", "cpp"] as const).map((option) => <label key={option}>
+        <input type="radio" name="algorithm-language" checked={option === language}
+          onChange={() => setParams({ language: option }, { replace: true })} />
+        {languageName[option]}
+      </label>)}
+    </fieldset>
     <LanguageWorkspace key={language} language={language} {...props} />
   </main>;
 }

@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { Link } from "react-router";
 import { LearningAssessment } from "./LearningAssessment";
+import { WorkspaceHeader } from "./WorkspaceHeader";
 
 type NullableText = string | null;
 type SelfReportedLevel = "entry" | "basic" | "proficient" | "advanced";
@@ -265,18 +266,13 @@ export function ProfilePage({ profile, answers, error, busy, onSaveBackground, o
 
   return (
     <main className="workspace profile-workspace">
-      <header className="profile-hero">
-        <div>
-          {identity && <p className="profile-identity">{identity}</p>}
-          <h1>个人信息</h1>
-          <p className="profile-description">知识基础、近期目标和学习困难会随你的学习更新。</p>
-        </div>
-        <nav className="profile-nav" aria-label="画像页面导航">
+      <WorkspaceHeader title="个人信息" context={identity} tone="study"
+        description="查看你的学习状态、知识基础、近期目标与学习偏好。"
+        actions={<nav className="profile-nav" aria-label="画像页面导航">
           <a href="#learning-status">学习状态</a>
           <a href="#profile-dimensions">画像详情</a>
           <Link to="/onboarding">建档对话</Link>
-        </nav>
-      </header>
+        </nav>} />
       {error && <p className="error" role="alert">{error}</p>}
 
       <section id="learning-status" className="profile-section" aria-labelledby="status-title">

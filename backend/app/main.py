@@ -10,6 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.algorithm_agent.router import router as algorithm_router
+from app.custom_agents import router as custom_agents_router
 from app.database import get_engine
 from app.learning_chat.router import router as learning_chat_router
 from app.media_agent.router import router as media_router
@@ -34,6 +35,7 @@ app = FastAPI(title="EduPloit API", lifespan=lifespan)
 app.include_router(profile_demo_router)
 app.include_router(algorithm_router)
 app.include_router(learning_chat_router)
+app.include_router(custom_agents_router)
 app.include_router(presentation_router)
 app.include_router(media_router)
 app.include_router(prompt_refinement_router)

@@ -8,8 +8,11 @@ import type { AcademicBackground, FeedbackPreference, InterviewAnswers } from ".
 import { AgentToolsPage, algorithmPath, englishPath, imagePath, presentationPath, tutorPath, videoPath } from "./WorkspacePages";
 import { AlgorithmWorkspace } from "./AlgorithmWorkspace";
 import { ChatWorkspace } from "./ChatWorkspace";
+import { CustomAgentPages } from "./CustomAgentPages";
+import { customAgentsPath } from "./customAgents";
 import { MediaWorkspace } from "./MediaWorkspace";
 import { PresentationAgent } from "./PresentationAgent";
+import { WorkspaceHeader } from "./WorkspaceHeader";
 
 const sections = [
   { path: "/profile", label: "个人信息", mark: "◉" },
@@ -140,8 +143,9 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
   }
 
   const isOnboarding = pathname === "/onboarding";
+  const isCustomAgent = pathname === customAgentsPath || pathname.startsWith(`${customAgentsPath}/`);
   if (!profile && !isOnboarding) return <Navigate replace to="/onboarding" />;
-  if (profile && !isOnboarding && ![tutorPath, englishPath, algorithmPath, presentationPath, imagePath, videoPath].includes(pathname)
+  if (profile && !isOnboarding && !isCustomAgent && ![tutorPath, englishPath, algorithmPath, presentationPath, imagePath, videoPath].includes(pathname)
     && !sections.some(({ path }) => path === pathname)) {
     return <Navigate replace to="/profile" />;
   }
@@ -173,7 +177,8 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
       {pathname === algorithmPath && <AlgorithmWorkspace username={account.username} onSessionExpired={onSessionExpired} />}
       {pathname === imagePath && <MediaWorkspace key="image" kind="image" onSessionExpired={onSessionExpired} />}
       {pathname === videoPath && <MediaWorkspace key="video" kind="video" onSessionExpired={onSessionExpired} />}
-      {pathname === "/agents" && <AgentToolsPage />}
+      {isCustomAgent && <CustomAgentPages onSessionExpired={onSessionExpired} />}
+      {pathname === "/agents" && <AgentToolsPage onSessionExpired={onSessionExpired} />}
       {profile && <div hidden={pathname !== presentationPath}><PresentationAgent onSessionExpired={onSessionExpired} /></div>}
       {profile && showingProfile && (
         <ProfilePage
@@ -186,12 +191,10 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
           onSaveFeedback={saveFeedback}
         />
       )}
-      {isOnboarding && <main className="workspace">
-        <div className="intro">
-          <h1>{profile ? "建档对话" : "初始学习画像"}</h1>
-          {profile ? <Link to="/profile" className="inline-link">返回个人信息</Link>
-            : <p>和{assistantName}聊聊你在不同课程中的基础、近期目标和学习习惯。</p>}
-        </div>
+      {isOnboarding && <main className="workspace onboarding-workspace">
+        <WorkspaceHeader title={profile ? "建档对话" : "初始学习画像"} tone="study"
+          description={profile ? "回顾生成学习画像时记录的回答。" : `和${assistantName}聊聊你的课程基础、近期目标和学习习惯。`}
+          actions={profile && <Link to="/profile" className="secondary workspace-hero-link">返回个人信息</Link>} />
 
         {!session && (
           <section className="card welcome">

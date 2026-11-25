@@ -1,0 +1,46 @@
+.agent-custom-heading, .agent-custom-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.agent-custom-heading { justify-content: space-between; margin-bottom: 10px; }
+.agent-custom-heading h2 { font-size: 16px; }
+.agent-custom-tile p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.agent-custom-tile .agent-tile[aria-disabled="true"] { background: #f9f8fc; box-shadow: none; }
+.custom-agent-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  font-weight: 750;
+}
+.custom-agent-workspace > .workspace-hero { margin-bottom: 20px; }
+.custom-agent-card { display: grid; grid-template-rows: 1fr auto; gap: 9px; min-width: 0; }
+.custom-agent-card > a:last-child { justify-self: start; }
+.custom-agent-card-link { display: flex; flex-direction: column; align-items: start; gap: 8px; color: var(--ink); text-decoration: none; }
+.custom-agent-card h2 { font-size: 18px; }
+.custom-agent-card-link p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 14px;
+}
+.custom-agent-open { margin-top: auto; color: var(--blue); font-size: 14px; font-weight: 650; }
+.custom-agent-card-link:hover .custom-agent-open { text-decoration: underline; }
+.custom-agent-empty { max-width: 660px; }
+.custom-agent-empty p, .custom-agent-example p { margin: 7px 0 15px; color: var(--muted); }
+.custom-agent-editor { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(245px, .8fr); gap: 16px; align-items: start; }
+.custom-agent-form { grid-column: 1; min-width: 0; }
+.custom-agent-form:only-child { grid-column: 1 / -1; max-width: 760px; width: 100%; }
+.custom-agent-form .error { margin: 12px 0 0; }
+.custom-agent-form textarea { min-height: 76px; }
+.custom-agent-example { min-width: 0; background: linear-gradient(145deg, #f6f2ff, #fff 67%); }
+.custom-agent-example h2 { margin-top: 12px; }
+.custom-agent-greeting { margin: 10px auto 0; color: var(--muted); max-width: 29em; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  .custom-agent-editor { grid-template-columns: minmax(0, 1fr); }
+}

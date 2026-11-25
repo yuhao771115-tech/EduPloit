@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { Link } from "react-router";
 import { DemoApiError, demoRequest } from "./demoApi";
 import { PromptInput } from "./PromptInput";
+import { WorkspaceHeader } from "./WorkspaceHeader";
 
 export type MediaKind = "image" | "video";
 type Ratio = "1:1" | "16:9" | "9:16";
@@ -130,10 +131,9 @@ export function MediaWorkspace({ kind, onSessionExpired }: { kind: MediaKind; on
 
   return (
     <main className="workspace media-workspace">
-      <header className="media-header">
-        <h1>{name}生成智能体</h1>
-        <Link className="inline-link" to="/agents">返回智能体工具</Link>
-      </header>
+      <WorkspaceHeader title={`${name}生成智能体`} tone="create" size="compact"
+        description={video ? "描述场景与动作，设定比例和时长，再预览短视频。" : "描述主体与构图，生成教学插图、封面或示意图。"}
+        actions={<Link className="secondary workspace-hero-link" to="/agents">返回智能体工具</Link>} />
       <div className="media-grid">
         <div className="media-sidebar">
           <form className="card media-form" onSubmit={(event) => void generate(event)}>
