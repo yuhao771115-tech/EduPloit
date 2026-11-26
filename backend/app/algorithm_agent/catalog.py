@@ -1,7 +1,9 @@
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Literal
 
 from sqlalchemy import text
+from sqlalchemy.engine import Connection
 
 from app import database
 
@@ -67,10 +69,11 @@ def starter_code(parameters: tuple[str, ...], language: Language) -> str:
     return f"long long solve({', '.join(declarations)}) {{\n    // 在这里实现算法\n}}\n"
 
 
-def read_bank(bank: Literal["python", "cpp", "training"], language: Language, *, problem_id: str | None = None) -> tuple[dict[str, Choice], dict[str, Problem]]:
+def read_bank(bank: Literal["python", "cpp", "training"], language: Language, *, problem_id: str | None = None,
+              connection: Connection | None = None) -> tuple[dict[str, Choice], dict[str, Problem]]:
     matching = "AND id = :id" if problem_id is not None else ""
-    with database.get_engine().connect() as connection:
-        rows = connection.execute(text(f"""
+    with nullcontext(connection) if connection is not None else database.get_engine().connect() as conn:
+        rows = conn.execute(text(f"""
             SELECT id, kind, title, topic, difficulty, source_url, content
             FROM algorithm_questions WHERE bank = :bank {matching} ORDER BY position
         """), {"bank": bank, "id": problem_id}).all()

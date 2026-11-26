@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.algorithm_agent.router import router as algorithm_router
 from app.custom_agents import router as custom_agents_router
 from app.database import get_engine
+from app.diagram_agent import router as diagram_router
 from app.learning_chat.router import router as learning_chat_router
 from app.media_agent.router import router as media_router
 from app.media_agent.worker import poll_media_jobs
@@ -39,6 +40,7 @@ app.include_router(learning_chat_router)
 app.include_router(custom_agents_router)
 app.include_router(presentation_router)
 app.include_router(media_router)
+app.include_router(diagram_router)
 app.include_router(plan_checklist_router)
 app.include_router(prompt_refinement_router)
 redis_client = Redis.from_url(

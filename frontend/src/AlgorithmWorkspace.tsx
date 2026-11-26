@@ -29,20 +29,24 @@ type Result = {
 };
 type Progress = { latest: Result | null; completed: boolean };
 type PracticeProblem = Problem & Progress & { reason: string };
+type BankProblem = Problem & { status: Result["status"] | null };
 type LearningStage = { id: string; title: string; goal: string; topics: string[]; problem_ids: string[] };
 type Assessment = {
   level: string;
   score: number;
-  topics: { topic: string; choice_correct: boolean; passed: number; total: number; mastered: boolean; accuracy: number }[];
+  topics: { topic: string; choice_correct: boolean | null; passed: number; total: number; mastered: boolean; accuracy: number }[];
   choices: Record<string, { selected: number; correct: number; explanation: string }>;
   coding: Record<string, Result>;
 };
 type Workspace = {
   language: Language;
+  round: number;
   diagnostic: { choices: Choice[]; coding: Problem[] };
   assessment: Assessment | null;
   learning_plan: LearningStage[];
   problems: PracticeProblem[];
+  can_reassess: boolean;
+  reassessment: { round: number; diagnostic: Workspace["diagnostic"] } | null;
 };
 type Exchange = { question: string; answer: string };
 type Drafts = Record<string, string>;
@@ -109,17 +113,106 @@ function ResultPanel({ result, title }: { result: Result; title: string }) {
   </div>;
 }
 
-function Diagnostic({ data, language, drafts, saveDraft, onDone, onError }: {
+const bankStatus = {
+  accepted: { tone: "passed", label: "已通过" },
+  invalid_code: { tone: "compile", label: "编译或语法错误" },
+  wrong_answer: { tone: "error", label: "答案错误" },
+  runtime_error: { tone: "error", label: "运行错误" },
+  limit: { tone: "error", label: "超出执行限制" },
+};
+
+function ProblemBank({ language, onSessionExpired }: { language: Language; onSessionExpired: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const request = useRef<AbortController>(null);
+  const [problems, setProblems] = useState<BankProblem[] | null>(null);
+  const [query, setQuery] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => () => request.current?.abort(), []);
+
+  async function load() {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setProblems(null);
+    setError("");
+    try {
+      const bank = await demoRequest<BankProblem[]>(algorithmUrl(language, "/bank"), "GET", undefined, controller.signal);
+      if (!controller.signal.aborted) setProblems(bank);
+    } catch (reason) {
+      if (controller.signal.aborted) return;
+      if (reason instanceof DemoApiError && reason.status === 401) onSessionExpired();
+      else setError("无法加载题库，请重试。");
+    }
+  }
+
+  const search = query.trim().toLowerCase();
+  const shown = problems?.filter((problem) => `${problem.title} ${problem.topic}`.toLowerCase().includes(search));
+  return <>
+    <button className="secondary" type="button" aria-haspopup="dialog" onClick={() => {
+      dialog.current?.showModal();
+      setQuery("");
+      void load();
+    }}>查看题库</button>
+    <dialog className="algorithm-bank" ref={dialog} aria-labelledby="algorithm-bank-title"
+      onClose={() => request.current?.abort()}
+      onClick={(event) => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
+      <div className="algorithm-bank-content">
+        <header>
+          <div>
+            <h2 id="algorithm-bank-title">{languageName[language]} 训练题库</h2>
+            <p>按最近一次判题标色</p>
+          </div>
+          <button className="secondary" type="button" aria-label="关闭题库" onClick={() => dialog.current?.close()}>关闭</button>
+        </header>
+        <div className="algorithm-bank-key" aria-label="题目状态">
+          <span data-tone="passed">已通过</span>
+          <span data-tone="error">答案或运行错误</span>
+          <span data-tone="compile">编译或语法错误</span>
+          <span>未作答</span>
+        </div>
+        <div className="algorithm-bank-search">
+          <input type="search" value={query} onChange={(event) => setQuery(event.target.value)}
+            placeholder="搜索题目或知识点" aria-label="搜索题目或知识点" />
+          {problems && <span role="status">{shown?.length} / {problems.length} 题</span>}
+        </div>
+        <div className="algorithm-bank-list">
+          {error ? <p className="error" role="alert">{error} <button type="button" className="text-button" onClick={() => void load()}>重试</button></p>
+            : !shown ? <p role="status">正在读取题库…</p>
+              : shown.length === 0 && <p role="status">没有匹配的题目。</p>}
+          {shown?.map((problem) => {
+            const status = problem.status && bankStatus[problem.status];
+            return <details key={problem.id} data-tone={status ? status.tone : undefined}>
+              <summary>
+                <span><strong>{problem.title}</strong><small>{problem.topic} · {difficulty[problem.difficulty]}</small></span>
+                <span>{status ? status.label : "未作答"}</span>
+              </summary>
+              <div className="algorithm-bank-preview">
+                <p>{problem.prompt}</p>
+                <Example problem={problem} />
+                <a className="inline-link algorithm-source" href={problem.source_url} target="_blank" rel="noreferrer">原题或参考资料 ↗</a>
+              </div>
+            </details>;
+          })}
+        </div>
+      </div>
+    </dialog>
+  </>;
+}
+
+function Diagnostic({ data, language, drafts, saveDraft, onDone, onError, round }: {
   data: Workspace["diagnostic"];
   language: Language;
   drafts: Drafts;
   saveDraft: (id: string, code: string) => void;
   onDone: (data: Workspace) => void;
   onError: (reason: unknown) => string;
+  round?: number;
 }) {
   const [choices, setChoices] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const draftPrefix = round ? `reassessment:${round}:` : "diagnostic-v2:";
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -127,8 +220,9 @@ function Diagnostic({ data, language, drafts, saveDraft, onDone, onError }: {
     setBusy(true);
     setError("");
     try {
-      const code = Object.fromEntries(data.coding.map((problem) => [problem.id, drafts[`diagnostic-v2:${problem.id}`] ?? problem.starter]));
-      onDone(await demoRequest<Workspace>(algorithmUrl(language, "/assessment"), "POST", { choices, code }));
+      const code = Object.fromEntries(data.coding.map((problem) => [problem.id, drafts[draftPrefix + problem.id] ?? problem.starter]));
+      const endpoint = round ? `/reassessment/${round}` : "/assessment";
+      onDone(await demoRequest<Workspace>(algorithmUrl(language, endpoint), "POST", { choices, code }));
     } catch (reason) {
       setError(onError(reason));
     } finally {
@@ -151,14 +245,14 @@ function Diagnostic({ data, language, drafts, saveDraft, onDone, onError }: {
       </div>
     </section>
     <section className="card algorithm-card" aria-labelledby="algorithm-coding">
-      <h2 id="algorithm-coding">代码补全</h2>
+      <h2 id="algorithm-coding">{round ? "代码实操" : "代码补全"}</h2>
       <div className="algorithm-diagnostic-code">
         {data.coding.map((problem) => <article key={problem.id}>
           <h3>{problem.title}</h3>
           <p>{problem.prompt}</p>
           <Example problem={problem} />
-          <CodeEditor id={`code-${problem.id}`} language={language} code={drafts[`diagnostic-v2:${problem.id}`] ?? problem.starter}
-            onChange={(code) => saveDraft(`diagnostic-v2:${problem.id}`, code)} />
+          <CodeEditor id={`code-${problem.id}`} language={language} code={drafts[draftPrefix + problem.id] ?? problem.starter}
+            onChange={(code) => saveDraft(draftPrefix + problem.id, code)} />
         </article>)}
       </div>
     </section>
@@ -166,7 +260,7 @@ function Diagnostic({ data, language, drafts, saveDraft, onDone, onError }: {
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions">
         <button className="primary" type="submit" disabled={busy || Object.keys(choices).length !== data.choices.length}>
-          {busy ? "正在评估…" : "提交测评并生成练习计划"}
+          {busy ? "正在评估…" : round ? "提交评估并生成下一轮题单" : "提交测评并生成练习计划"}
         </button>
         <span className="profile-muted">{Object.keys(choices).length} / {data.choices.length} 道选择题已作答</span>
       </div>
@@ -188,10 +282,13 @@ function AssessmentPanel({ assessment, diagnostic }: { assessment: Assessment; d
           <strong>{topic.topic}</strong>
           <meter min={0} max={100} value={topic.accuracy} data-mastered={topic.mastered} aria-label={`${topic.topic}测评得分`} />
           <span className="algorithm-topic-value" aria-hidden="true">{topic.accuracy}%</span>
-          <p>概念题{topic.choice_correct ? "正确" : "答错"}{topic.total > 0 && <> · 代码用例 {topic.passed} / {topic.total} 通过</>}</p>
+          <p>
+            {topic.choice_correct !== null && <>概念题{topic.choice_correct ? "正确" : "答错"}</>}
+            {topic.total > 0 && <>{topic.choice_correct !== null && " · "}代码用例 {topic.passed} / {topic.total} 通过</>}
+          </p>
         </li>)}
       </ul>
-      <p className="algorithm-profile-note">含代码题的知识点按概念题 40%、代码用例 60% 计分，其余仅依据概念题。</p>
+      <p className="algorithm-profile-note">同时测到概念与代码的知识点按 40% 和 60% 计分，其他知识点按对应题型计分。</p>
     </figure>
     <details className="algorithm-review">
       <summary>查看测评解析</summary>
@@ -209,10 +306,15 @@ function AssessmentPanel({ assessment, diagnostic }: { assessment: Assessment; d
   </section>;
 }
 
-function LearningPlanPanel({ stages, problems, onOpen }: {
+function LearningPlanPanel({ stages, problems, onOpen, round, canAssess, starting, error, onAssess }: {
   stages: LearningStage[];
   problems: PracticeProblem[];
   onOpen: (id: string) => void;
+  round: number;
+  canAssess: boolean;
+  starting: boolean;
+  error: string;
+  onAssess: () => void;
 }) {
   const problemById = new Map(problems.map((problem) => [problem.id, problem]));
   const nextStage = stages.find((stage) => stage.problem_ids.some((id) => !problemById.get(id)?.completed));
@@ -221,11 +323,15 @@ function LearningPlanPanel({ stages, problems, onOpen }: {
   return <section className="card algorithm-card algorithm-learning-plan" aria-labelledby="algorithm-learning-plan">
     <header>
       <div>
-        <h2 id="algorithm-learning-plan">个性化练习计划</h2>
-        <p role="status">{nextStage ? <>当前阶段 · {nextStage.title}</> : "本轮计划已完成"}</p>
+        <h2 id="algorithm-learning-plan">第 {round} 轮练习计划</h2>
+        <p role="status">{nextStage ? <>当前阶段 · {nextStage.title}</> : problems.length ? "本轮计划已完成" : "当前题库已全部通过"}</p>
       </div>
       {nextProblem && <button className="primary" type="button" onClick={() => onOpen(nextProblem)}>练习下一题</button>}
+      {canAssess && <button className="primary" type="button" disabled={starting} onClick={onAssess}>
+        {starting ? "正在生成测评…" : "能力评估"}
+      </button>}
     </header>
+    {error && <p className="error" role="alert">{error}</p>}
     <ol className="algorithm-stages">
       {stages.map((stage) => {
         const exercises = stage.problem_ids.map((id) => problemById.get(id)).filter((problem) => problem !== undefined);
@@ -362,7 +468,10 @@ export function AlgorithmWorkspace(props: AccountProps) {
   return <main className="workspace algorithm-workspace">
     <WorkspaceHeader title="算法练习智能体" size="compact" tone="study"
       description="按测评结果练题，提交代码并向算法教练提问。"
-      actions={<Link to="/agents" className="secondary workspace-hero-link">返回智能体工具</Link>} />
+      actions={<>
+        <ProblemBank key={language} language={language} onSessionExpired={props.onSessionExpired} />
+        <Link to="/agents" className="secondary workspace-hero-link">返回智能体工具</Link>
+      </>} />
     <fieldset className="algorithm-languages">
       <legend>编程语言</legend>
       {(["python", "cpp"] as const).map((option) => <label key={option}>
@@ -383,6 +492,8 @@ function LanguageWorkspace({ language, username, onSessionExpired }: AccountProp
   const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const [startingAssessment, setStartingAssessment] = useState(false);
+  const [assessmentError, setAssessmentError] = useState("");
   const [submitting, setSubmitting] = useState<Record<string, boolean>>({});
   const [chats, setChats] = useState<Record<string, { pending: string; history: Exchange[] }>>({});
 
@@ -414,6 +525,25 @@ function LanguageWorkspace({ language, username, onSessionExpired }: AccountProp
     requestAnimationFrame(() => document.getElementById("algorithm-practice-editor")?.focus());
   }
 
+  function applyAssessment(updated: Workspace) {
+    setData(updated);
+    setSelected(null);
+    window.scrollTo(0, 0);
+  }
+
+  async function startAssessment() {
+    if (startingAssessment) return;
+    setStartingAssessment(true);
+    setAssessmentError("");
+    try {
+      applyAssessment(await demoRequest<Workspace>(algorithmUrl(language, "/reassessment"), "POST"));
+    } catch (reason) {
+      setAssessmentError(actionError(reason));
+    } finally {
+      setStartingAssessment(false);
+    }
+  }
+
   const problem = data?.problems.find((item) => item.id === selected) ?? data?.problems[0];
   const code = problem ? drafts[problem.id] ?? problem.starter : "";
   const completed = data?.problems.filter((item) => item.completed).length ?? 0;
@@ -424,12 +554,22 @@ function LanguageWorkspace({ language, username, onSessionExpired }: AccountProp
       <button className="secondary" type="button" onClick={() => { setError(""); setLoadAttempt((value) => value + 1); }}>重新加载</button>
     </div> : <p role="status">正在加载练习…</p>)}
     {data && !data.assessment && <Diagnostic data={data.diagnostic} language={language} drafts={drafts} saveDraft={saveDraft}
-      onDone={(updated) => { setData(updated); window.scrollTo(0, 0); }} onError={actionError} />}
-    {data?.assessment && <div className="algorithm-learning-overview">
+      onDone={applyAssessment} onError={actionError} />}
+    {data?.reassessment && <>
+      <div className="algorithm-reassessment-heading">
+        <h2>第 {data.reassessment.round} 轮能力评估</h2>
+        <p>完成 {data.reassessment.diagnostic.choices.length} 道选择题和 {data.reassessment.diagnostic.coding.length} 道实操题，更新画像并获得下一轮题单。</p>
+      </div>
+      <Diagnostic key={data.reassessment.round} data={data.reassessment.diagnostic} round={data.reassessment.round}
+        language={language} drafts={drafts} saveDraft={saveDraft} onDone={applyAssessment} onError={actionError} />
+    </>}
+    {data?.assessment && !data.reassessment && <div className="algorithm-learning-overview">
       <AssessmentPanel assessment={data.assessment} diagnostic={data.diagnostic} />
-      {data.learning_plan.length > 0 && <LearningPlanPanel stages={data.learning_plan} problems={data.problems} onOpen={openPractice} />}
+      <LearningPlanPanel stages={data.learning_plan} problems={data.problems} onOpen={openPractice}
+        round={data.round} canAssess={data.can_reassess} starting={startingAssessment}
+        error={assessmentError} onAssess={() => void startAssessment()} />
     </div>}
-    {data?.assessment && problem && <>
+    {data?.assessment && !data.reassessment && problem && <>
       <div className="algorithm-practice">
         <nav className="card algorithm-card algorithm-list" aria-label="个性化练习题单">
           <h2>个性化题单</h2>
@@ -445,9 +585,11 @@ function LanguageWorkspace({ language, username, onSessionExpired }: AccountProp
         <div className="algorithm-active">
           <ProblemEditor key={`editor-${problem.id}`} problem={problem} code={code} saveCode={(value) => saveDraft(problem.id, value)}
             onError={actionError} busy={!!submitting[problem.id]} setBusy={(busy) => setSubmitting((current) => ({ ...current, [problem.id]: busy }))}
-            updateProgress={(progress) => setData((current) => current && ({
-              ...current, problems: current.problems.map((item) => item.id === problem.id ? { ...item, ...progress } : item),
-            }))} />
+            updateProgress={(progress) => setData((current) => {
+              if (!current) return current;
+              const problems = current.problems.map((item) => item.id === problem.id ? { ...item, ...progress } : item);
+              return { ...current, problems, can_reassess: problems.length > 0 && problems.every((item) => item.completed) };
+            })} />
           <Tutor key={`tutor-${problem.id}`} problemId={problem.id} language={language} code={code} history={chats[problem.id]?.history ?? []}
             pending={chats[problem.id]?.pending ?? ""} onError={actionError} updateChat={(pending, turn) => setChats((current) => {
               const history = current[problem.id]?.history ?? [];

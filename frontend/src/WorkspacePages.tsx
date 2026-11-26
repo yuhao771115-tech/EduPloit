@@ -8,6 +8,7 @@ export const englishPath = "/agents/english";
 export const algorithmPath = "/agents/algorithm";
 export const presentationPath = "/agents/presentation";
 export const imagePath = "/agents/image";
+export const diagramPath = "/agents/diagram";
 export const videoPath = "/agents/video";
 
 const agents = [
@@ -16,6 +17,7 @@ const agents = [
   { name: "算法练习智能体", mark: "{ }", color: "blue", group: "study", path: algorithmPath, description: "评估基础，按计划练题，提交代码并查看判题结果。" },
   { name: "PPT生成智能体", mark: "PPT", color: "amber", group: "create", path: presentationPath, description: "对话拟定大纲，确认后生成并下载演示文稿。" },
   { name: "图片生成智能体", mark: "图", color: "rose", group: "create", path: imagePath, description: "用文字生成教学插图、封面和示意图。" },
+  { name: "计算机绘图智能体", mark: "▦", color: "indigo", group: "create", path: diagramPath, description: "为课程报告绘制数据流图、时序图等六类技术图。" },
   { name: "视频生成智能体", mark: "▶", color: "violet", group: "create", path: videoPath, description: "描述场景和动作，生成可预览和下载的短视频。" },
 ] as const;
 
@@ -40,7 +42,7 @@ export function AgentToolsPage({ onSessionExpired }: { onSessionExpired: () => v
   const full = customAgents !== null && customAgents.length >= customAgentLimit;
   return (
     <main className="workspace agent-workspace">
-      <WorkspaceHeader title="智能体工具" description="选择课程辅导、英语与算法练习，或创建课件、图片和视频。" />
+      <WorkspaceHeader title="智能体工具" description="选择课程辅导、英语与算法练习，或创建课件、技术图、图片和视频。" />
       {agentGroups.map((group) => (
         <section className="agent-section" key={group.id} aria-labelledby={`agents-${group.id}`}>
           <h2 id={`agents-${group.id}`}>{group.title}</h2>

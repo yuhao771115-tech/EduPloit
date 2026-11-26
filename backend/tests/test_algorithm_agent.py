@@ -5,7 +5,8 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from app.algorithm_agent.catalog import Case, Problem, read_bank, starter_code
-from app.algorithm_agent.judge import grade
+from app.algorithm_agent.judge import Result, grade
+from app.algorithm_agent.reassessment import CONCEPTS
 from app.algorithm_agent.router import AssessmentInput, build_assessment, practice_stages, recommendations
 from app.main import app
 from postgres_support import use_postgres
@@ -180,3 +181,82 @@ class AlgorithmWorkspaceTests(TestCase):
         stranger = self.enterContext(TestClient(app))
         self.sign_in(stranger, "algo-other")
         self.assertEqual(stranger.post(chat, json={"code": CPP_MAX, "question": "有思路吗？"}).status_code, 409)
+
+    def test_round_completion_reassessment_and_bank_statuses(self):
+        client = self.enterContext(TestClient(app))
+        self.assertEqual(client.get(self.algorithm + "/bank").status_code, 401)
+        self.sign_in(client, "algo-rounds")
+        choices, coding = read_bank("python", "python")
+        answers = {key: item.correct for key, item in choices.items()}
+        answers["binary"] = (answers["binary"] + 1) % 4
+        response = client.post(self.algorithm + "/assessment", json={"choices": answers, "code": dict.fromkeys(coding, "")})
+        self.assertEqual(response.status_code, 200, response.text)
+        first = response.json()
+        original = [problem["id"] for problem in first["problems"]]
+        assessment_url = self.algorithm + "/reassessment"
+        bank_url = self.algorithm + "/bank"
+        self.assertFalse(first["can_reassess"])
+        self.assertEqual(client.post(assessment_url).status_code, 409)
+        self.assertEqual(client.post(assessment_url + "/2", json={"choices": {}, "code": {}}).status_code, 409)
+
+        def submit(problem_id, code="def solve(a):\n    return 0"):
+            return client.post(self.algorithm + f"/problems/{problem_id}/submissions", json={"code": code})
+
+        with patch("app.algorithm_agent.router.grade", return_value=Result(passed=3, total=3, status="accepted", message="通过")):
+            for problem in original:
+                self.assertTrue(submit(problem).json()["completed"])
+        self.assertTrue(client.get(self.algorithm).json()["can_reassess"])
+        self.assertEqual(submit(original[1], "def solve(:").json()["latest"]["status"], "invalid_code")
+        incorrect = first["problems"][2]["starter"].replace("pass", "return 1234567")
+        self.assertEqual(submit(original[2], incorrect).json()["latest"]["status"], "wrong_answer")
+        bank = client.get(bank_url).json()
+        self.assertEqual(len(bank), 100)
+        statuses = {item["id"]: item["status"] for item in bank}
+        self.assertEqual([statuses[key] for key in original[:3]], ["accepted", "invalid_code", "wrong_answer"])
+        self.assertTrue(all(statuses[key] is None for key in statuses.keys() - set(original)))
+        self.assertTrue(all("cases" not in item for item in bank))
+        self.assertTrue(all(item["status"] is None for item in client.get(bank_url + "?language=cpp").json()))
+
+        started = client.post(assessment_url)
+        self.assertEqual(started.status_code, 200, started.text)
+        checkpoint = started.json()["reassessment"]
+        self.assertEqual(checkpoint["round"], 2)
+        self.assertEqual(client.post(assessment_url).json()["reassessment"], checkpoint)
+        self.assertEqual(client.get(self.algorithm).json()["reassessment"], checkpoint)
+        test_choices = checkpoint["diagnostic"]["choices"]
+        test_code = checkpoint["diagnostic"]["coding"]
+        self.assertEqual(len(test_choices), 3)
+        self.assertEqual(len(test_code), 3)
+        self.assertIn("二分查找", {item["topic"] for item in test_choices})
+        self.assertTrue(all("correct" not in item for item in test_choices))
+        self.assertTrue(set(original).isdisjoint(item["id"] for item in test_code))
+
+        self.assertEqual(client.post(assessment_url + "/2", json={"choices": {}, "code": {}}).status_code, 422)
+        solutions = {item["id"]: ("def solve(:" if index == 0 else item["starter"])
+                     for index, item in enumerate(test_code)}
+        payload = {"choices": {item["id"]: CONCEPTS[item["id"]].correct for item in test_choices}, "code": solutions}
+        finished = client.post(assessment_url + "/2", json=payload)
+        self.assertEqual(finished.status_code, 200, finished.text)
+        second = finished.json()
+        self.assertEqual(second["round"], 2)
+        self.assertIsNone(second["reassessment"])
+        self.assertEqual(second["assessment"]["score"], 40)
+        newer = {problem["id"] for problem in second["problems"]}
+        self.assertEqual(len(newer), 10)
+        self.assertTrue(newer.isdisjoint(original + list(solutions)))
+        self.assertEqual(client.post(assessment_url + "/2", json=payload).json(), second)
+        self.assertEqual(client.get(self.algorithm).json(), second)
+        statuses = {item["id"]: item["status"] for item in client.get(bank_url).json()}
+        self.assertEqual([statuses[item["id"]] for item in test_code], ["invalid_code", None, None])
+        self.assertEqual(client.get(self.algorithm + "?language=cpp").json()["round"], 1)
+
+        with patch("app.algorithm_agent.router.grade", return_value=Result(passed=3, total=3, status="accepted", message="通过")):
+            for problem in newer:
+                self.assertTrue(submit(problem).json()["completed"])
+        third = client.post(assessment_url).json()["reassessment"]
+        self.assertEqual(third["round"], 3)
+        self.assertTrue(set(solutions).isdisjoint(item["id"] for item in third["diagnostic"]["coding"]))
+        self.assertTrue({item["id"] for item in test_choices}.isdisjoint(item["id"] for item in third["diagnostic"]["choices"]))
+        stranger = self.enterContext(TestClient(app))
+        self.sign_in(stranger, "algo-bank-other")
+        self.assertTrue(all(item["status"] is None for item in stranger.get(bank_url).json()))

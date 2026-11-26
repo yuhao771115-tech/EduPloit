@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, Navigate, NavLink, useLocation, useNavigate } from "react-router";
 import { assistantName, DemoApiError, demoRequest } from "./demoApi";
 import type { DemoAccount, Interview, Question } from "./demoApi";
 import { ProfilePage } from "./ProfilePage";
 import type { AcademicBackground, FeedbackPreference, InterviewAnswers } from "./ProfilePage";
-import { AgentToolsPage, algorithmPath, englishPath, imagePath, presentationPath, tutorPath, videoPath } from "./WorkspacePages";
+import { AgentToolsPage, algorithmPath, diagramPath, englishPath, imagePath, presentationPath, tutorPath, videoPath } from "./WorkspacePages";
 import { AlgorithmWorkspace } from "./AlgorithmWorkspace";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { CustomAgentPages } from "./CustomAgentPages";
@@ -17,6 +17,8 @@ import { planPath } from "./planChecklist";
 import { PresentationAgent } from "./PresentationAgent";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import "./planChecklist.css";
+
+const DiagramWorkspace = lazy(() => import("./DiagramWorkspace").then((module) => ({ default: module.DiagramWorkspace })));
 
 const sections = [
   { path: "/profile", label: "个人信息", mark: "◉" },
@@ -151,7 +153,7 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
   const isOnboarding = pathname === "/onboarding";
   const isCustomAgent = pathname === customAgentsPath || pathname.startsWith(`${customAgentsPath}/`);
   if (!profile && !isOnboarding) return <Navigate replace to="/onboarding" />;
-  if (profile && !isOnboarding && !isCustomAgent && ![tutorPath, englishPath, algorithmPath, presentationPath, imagePath, videoPath].includes(pathname)
+  if (profile && !isOnboarding && !isCustomAgent && ![tutorPath, englishPath, algorithmPath, presentationPath, imagePath, diagramPath, videoPath].includes(pathname)
     && !sections.some(({ path }) => path === pathname)) {
     return <Navigate replace to="/profile" />;
   }
@@ -187,6 +189,9 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
       {pathname === englishPath && <ChatWorkspace key="english" mode="english" onSessionExpired={onSessionExpired} />}
       {pathname === algorithmPath && <AlgorithmWorkspace username={account.username} onSessionExpired={onSessionExpired} />}
       {pathname === imagePath && <MediaWorkspace key="image" kind="image" onSessionExpired={onSessionExpired} />}
+      {pathname === diagramPath && <Suspense fallback={<p className="workspace profile-muted" role="status">正在加载绘图工作台…</p>}>
+        <DiagramWorkspace onSessionExpired={onSessionExpired} />
+      </Suspense>}
       {pathname === videoPath && <MediaWorkspace key="video" kind="video" onSessionExpired={onSessionExpired} />}
       {isCustomAgent && <CustomAgentPages onSessionExpired={onSessionExpired} />}
       {pathname === "/agents" && <AgentToolsPage onSessionExpired={onSessionExpired} />}
