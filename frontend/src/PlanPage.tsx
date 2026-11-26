@@ -1,6 +1,7 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useSearchParams } from "react-router";
+import { ChecklistStudyPlan, useChecklistStudyPlan } from "./ChecklistStudyPlan";
 import { DemoApiError, demoRequest } from "./demoApi";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import { calendarDate, dateKey, formatPlanDate, localDate, planApi, validDate } from "./planChecklist";
@@ -25,20 +26,26 @@ function adjacentMonth(month: string, delta: number) {
   return dateKey(date);
 }
 
-export function PlanPage({ onSessionExpired, onTasksChanged }: {
+export function PlanPage({ onSessionExpired, onTasksChanged, taskRevision }: {
   onSessionExpired: () => void;
   onTasksChanged: () => void;
+  taskRevision: number;
 }) {
   const [params, setParams] = useSearchParams();
   const [today, setToday] = useState(localDate);
   const [result, setResult] = useState<{ range: string; tasks: PlanTask[]; error?: string } | null>(null);
-  const [retry, setRetry] = useState(0);
+  const [reload, setReload] = useState(0);
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [taskNavigationError, setTaskNavigationError] = useState("");
+  const note = useRef<HTMLElement>(null);
+  const taskLookup = useRef<AbortController | null>(null);
+  const studyPlan = useChecklistStudyPlan(taskRevision, onSessionExpired);
   const expireSession = useEffectEvent(() => onSessionExpired());
   const requestedDay = params.get("date");
   const selected = validDate(requestedDay) ? requestedDay : today;
+  const selectedTaskId = params.get("task");
   const month = selected.slice(0, 7);
   const days = monthGrid(month);
   const calendarDays = days.filter((day) => day !== null);
@@ -48,6 +55,8 @@ export function PlanPage({ onSessionExpired, onTasksChanged }: {
   const current = result?.range === range ? result : null;
   const previous = adjacentMonth(month, -1);
   const next = adjacentMonth(month, 1);
+
+  useEffect(() => () => taskLookup.current?.abort(), []);
 
   useEffect(() => {
     const update = () => setToday(localDate());
@@ -69,7 +78,7 @@ export function PlanPage({ onSessionExpired, onTasksChanged }: {
         else setResult({ range, tasks: [], error: "无法读取计划，请重试。" });
       });
     return () => controller.abort();
-  }, [range, retry]);
+  }, [range, reload]);
 
   const tasksByDay = new Map<string, PlanTask[]>();
   for (const task of current?.tasks ?? []) {
@@ -80,10 +89,44 @@ export function PlanPage({ onSessionExpired, onTasksChanged }: {
   const selectedTasks = tasksByDay.get(selected) ?? noTasks;
 
   function selectDate(date: string) {
-    if (date === selected) return;
+    taskLookup.current?.abort();
+    if (date === selected && !selectedTaskId) return;
     setError("");
     setMessage("");
     setParams({ date });
+  }
+
+  function reloadCalendar() {
+    setResult(null);
+    setReload((version) => version + 1);
+  }
+
+  function generateStudyPlan() {
+    setTaskNavigationError("");
+    note.current?.focus({ preventScroll: true });
+    note.current?.scrollIntoView({ block: "nearest" });
+    void studyPlan.generate();
+  }
+
+  async function openStudyTask(id: string) {
+    taskLookup.current?.abort();
+    const request = new AbortController();
+    taskLookup.current = request;
+    setTaskNavigationError("");
+    try {
+      const task = await demoRequest<PlanTask>(`${planApi}/${id}`, "GET", undefined, request.signal);
+      if (request.signal.aborted) return;
+      setError("");
+      setMessage("");
+      if (selected !== task.due_on || selectedTaskId !== task.id) setParams({ date: task.due_on, task: task.id });
+      reloadCalendar();
+    } catch (reason) {
+      if (request.signal.aborted) return;
+      if (reason instanceof DemoApiError && reason.status === 401) onSessionExpired();
+      else setTaskNavigationError(reason instanceof DemoApiError && reason.status === 404
+        ? "这项任务已删除，可重新生成学习计划。"
+        : "暂时无法打开这项任务，请重试。");
+    }
   }
 
   async function changeTask(method: string, id?: string, data?: object) {
@@ -114,7 +157,11 @@ export function PlanPage({ onSessionExpired, onTasksChanged }: {
   return (
     <main className="workspace plan-workspace">
       <WorkspaceHeader title="计划清单" tone="study" size="compact"
-        description="在日历上安排每天的学习任务，临近时在站内收到提醒。" />
+        description="在日历上安排每天的学习任务，临近时在站内收到提醒。"
+        actions={<button className="primary" type="button" aria-controls="checklist-study-note"
+          disabled={working || studyPlan.generating} onClick={generateStudyPlan}>
+          {studyPlan.generating ? "正在生成…" : studyPlan.saved?.plan ? "重新生成学习计划" : "生成学习计划"}
+        </button>} />
       <div className="plan-layout">
         <section className="card plan-calendar" aria-labelledby="plan-calendar-title">
           <header className="plan-calendar-header">
@@ -149,32 +196,46 @@ export function PlanPage({ onSessionExpired, onTasksChanged }: {
             })}
           </div>
         </section>
-        <section className="card plan-agenda" aria-labelledby="plan-agenda-title">
-          <header className="plan-agenda-header">
-            <p>{selected === today ? "今日安排" : "当日安排"}</p>
-            <h2 id="plan-agenda-title">{formatPlanDate(selected, true)}</h2>
-          </header>
-          {!current && <p className="plan-agenda-status" role="status">正在读取计划…</p>}
-          {current?.error && <p className="error" role="alert">{current.error} <button className="text-button" type="button"
-            onClick={() => { setResult(null); setRetry((value) => value + 1); }}>重试</button></p>}
-          {error && <p className="error" role="alert">{error}</p>}
-          {message && <p className="plan-agenda-status" role="status">{message}</p>}
-          {current && !current.error && <PlanDay key={selected} selected={selected} tasks={selectedTasks} working={working} changeTask={changeTask} />}
-        </section>
+        <div className="plan-rail">
+          <section className="card plan-agenda" aria-labelledby="plan-agenda-title">
+            <header className="plan-agenda-header">
+              <p>{selected === today ? "今日安排" : "当日安排"}</p>
+              <h2 id="plan-agenda-title">{formatPlanDate(selected, true)}</h2>
+            </header>
+            {!current && <p className="plan-agenda-status" role="status">正在读取计划…</p>}
+            {current?.error && <p className="error" role="alert">{current.error} <button className="text-button" type="button"
+              onClick={reloadCalendar}>重试</button></p>}
+            {error && <p className="error" role="alert">{error}</p>}
+            {message && <p className="plan-agenda-status" role="status">{message}</p>}
+            {current && !current.error && <PlanDay key={selected} selected={selected} tasks={selectedTasks}
+              selectedTaskId={selectedTaskId} working={working} changeTask={changeTask} />}
+          </section>
+          <ChecklistStudyPlan noteRef={note} state={studyPlan} today={today} disabled={working}
+            navigationError={taskNavigationError} onGenerate={generateStudyPlan} onOpenTask={(id) => void openStudyTask(id)} />
+        </div>
       </div>
     </main>
   );
 }
 
-function PlanDay({ selected, tasks, working, changeTask }: {
+function PlanDay({ selected, tasks, selectedTaskId, working, changeTask }: {
   selected: string;
   tasks: PlanTask[];
+  selectedTaskId: string | null;
   working: boolean;
   changeTask: (method: string, id?: string, data?: object) => Promise<boolean>;
 }) {
   const [editing, setEditing] = useState<PlanTask | "new" | null>(null);
+  const focusedTask = useRef<HTMLLIElement>(null);
   const task = editing && editing !== "new" ? editing : null;
   const completed = tasks.filter((item) => item.completed).length;
+  const focusedId = tasks.find((item) => item.id === selectedTaskId)?.id;
+
+  useEffect(() => {
+    if (!focusedId) return;
+    focusedTask.current?.focus({ preventScroll: true });
+    focusedTask.current?.scrollIntoView({ block: "nearest" });
+  }, [focusedId]);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -199,6 +260,7 @@ function PlanDay({ selected, tasks, working, changeTask }: {
         <span>{tasks.length ? `${completed} / ${tasks.length} 项已完成` : "当天暂无计划"}</span>
         {!editing && <button className="primary" type="button" disabled={working} onClick={() => setEditing("new")}>＋ 新建任务</button>}
       </div>
+      {selectedTaskId && !focusedId && <p className="plan-agenda-status" role="status">在该日期未找到这项任务。</p>}
       {editing && <form key={task?.id ?? "new"} className="plan-task-form" aria-label={task ? "编辑任务" : "新建任务"} onSubmit={(event) => void save(event)}>
         <label className="input-group">任务名称
           <input name="title" defaultValue={task?.title ?? ""} autoFocus required maxLength={120} placeholder="例如：完成动态规划练习"
@@ -216,7 +278,8 @@ function PlanDay({ selected, tasks, working, changeTask }: {
         </div>
       </form>}
       {tasks.length > 0 && <ul className="plan-task-list">
-        {tasks.map((item) => <li key={item.id} className="plan-task">
+        {tasks.map((item) => <li key={item.id} className="plan-task" data-selected={item.id === focusedId}
+          ref={item.id === focusedId ? focusedTask : undefined} tabIndex={item.id === focusedId ? -1 : undefined}>
           <label className="plan-task-title" data-completed={item.completed}>
             <input type="checkbox" checked={item.completed} disabled={working}
               onChange={(event) => void changeTask("PATCH", item.id, { completed: event.currentTarget.checked })} />

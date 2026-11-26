@@ -41,7 +41,11 @@ export function planDatePath(date: string) {
   return `${planPath}?date=${date}`;
 }
 
+export function daysUntil(date: string, today: string) {
+  return (calendarDate(date).getTime() - calendarDate(today).getTime()) / 86_400_000;
+}
+
 export function reminderLabel(date: string, today: string) {
-  const days = (calendarDate(date).getTime() - calendarDate(today).getTime()) / 86_400_000;
+  const days = daysUntil(date, today);
   return days === 0 ? "今天到期" : days === 1 ? "明天到期" : `${days} 天后到期`;
 }

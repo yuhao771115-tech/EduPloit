@@ -1,12 +1,17 @@
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
+from hashlib import sha256
+from json import dumps
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import Field, StringConstraints
 from sqlalchemy import text
+from sqlalchemy.engine import Connection
+from starlette.concurrency import run_in_threadpool
 
 from app import database
+from app.checklist_study_plan import ChecklistStudyPlan, PendingTask, build_study_plan
 from app.profile_demo.accounts import Account, require_account
 from app.profile_demo.models import Shape
 
@@ -43,6 +48,15 @@ class ReadReminders(Shape):
     tasks: list[ReminderTask]
 
 
+class StudyPlanRequest(Shape):
+    today: date
+
+
+class SavedStudyPlan(Shape):
+    plan: ChecklistStudyPlan | None = None
+    tasks_changed: bool = False
+
+
 @router.get("")
 def list_tasks(start: date, end: date, account: SignedInAccount) -> list[TaskView]:
     if not 0 <= (end - start).days < CALENDAR_DAYS:
@@ -54,6 +68,57 @@ def list_tasks(start: date, end: date, account: SignedInAccount) -> list[TaskVie
             ORDER BY due_on, created_at, id
         """), {"user_id": account.id, "start": start, "end": end}).mappings()
         return [TaskView.model_validate(row) for row in rows]
+
+
+def pending_tasks(connection: Connection, user_id: UUID) -> list[PendingTask]:
+    rows = connection.execute(text("""
+        SELECT id, title, notes, due_on FROM plan_checklist_tasks
+        WHERE user_id = :user_id AND NOT completed
+        ORDER BY due_on, created_at, id
+    """), {"user_id": user_id}).mappings()
+    return [PendingTask.model_validate(row) for row in rows]
+
+
+def load_pending_tasks(user_id: UUID) -> list[PendingTask]:
+    with database.get_engine().connect() as connection:
+        return pending_tasks(connection, user_id)
+
+
+def task_digest(tasks: list[PendingTask]) -> str:
+    source = dumps([task.model_dump(mode="json") for task in tasks], ensure_ascii=False)
+    return sha256(source.encode()).hexdigest()
+
+
+def save_study_plan(user_id: UUID, requested_at: datetime, digest: str, plan: ChecklistStudyPlan) -> None:
+    with database.get_engine().begin() as connection:
+        connection.execute(text("""
+            INSERT INTO checklist_study_plans (user_id, requested_at, task_digest, content)
+            VALUES (:user_id, :requested_at, :task_digest, CAST(:content AS jsonb))
+            ON CONFLICT (user_id) DO UPDATE
+            SET requested_at = EXCLUDED.requested_at, task_digest = EXCLUDED.task_digest, content = EXCLUDED.content
+            WHERE checklist_study_plans.requested_at <= EXCLUDED.requested_at
+        """), {"user_id": user_id, "requested_at": requested_at, "task_digest": digest, "content": plan.model_dump_json()})
+
+
+@router.get("/study-plan")
+def get_study_plan(account: SignedInAccount) -> SavedStudyPlan:
+    with database.get_engine().connect() as connection:
+        row = connection.execute(text("""
+            SELECT task_digest, content FROM checklist_study_plans WHERE user_id = :user_id
+        """), {"user_id": account.id}).one_or_none()
+        if row is None:
+            return SavedStudyPlan()
+        digest = task_digest(pending_tasks(connection, account.id))
+    return SavedStudyPlan(plan=ChecklistStudyPlan.model_validate(row.content), tasks_changed=digest != row.task_digest)
+
+
+@router.post("/study-plan")
+async def generate_study_plan(data: StudyPlanRequest, account: SignedInAccount) -> ChecklistStudyPlan:
+    requested_at = datetime.now(UTC)
+    tasks = await run_in_threadpool(load_pending_tasks, account.id)
+    plan = await build_study_plan(data.today, tasks)
+    await run_in_threadpool(save_study_plan, account.id, requested_at, task_digest(tasks), plan)
+    return plan
 
 
 def reminder_period(user_id: UUID, today: date) -> dict:
@@ -95,6 +160,18 @@ def create_task(data: TaskInput, account: SignedInAccount) -> TaskView:
             VALUES (:user_id, :due_on, :title, :notes)
             RETURNING {TASK_FIELDS}
         """), {"user_id": account.id, **data.model_dump()}).mappings().one()
+    return TaskView.model_validate(row)
+
+
+@router.get("/{task_id}")
+def get_task(task_id: UUID, account: SignedInAccount) -> TaskView:
+    with database.get_engine().connect() as connection:
+        row = connection.execute(text(f"""
+            SELECT {TASK_FIELDS} FROM plan_checklist_tasks
+            WHERE id = :id AND user_id = :user_id
+        """), {"id": task_id, "user_id": account.id}).mappings().one_or_none()
+    if row is None:
+        raise HTTPException(404, "未找到这项任务。")
     return TaskView.model_validate(row)
 
 

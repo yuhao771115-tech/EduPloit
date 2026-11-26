@@ -5,6 +5,7 @@
   gap: 18px;
   align-items: start;
 }
+.plan-rail { display: grid; gap: 14px; min-width: 0; }
 .card.plan-calendar { min-width: 0; overflow: hidden; padding: 0; }
 .plan-calendar-header, .plan-notification-header {
   display: flex;
@@ -82,6 +83,12 @@
 .plan-task-list, .plan-notification-list { margin: 0; padding: 0; list-style: none; }
 .plan-task-list { display: grid; gap: 8px; margin-top: 12px; }
 .plan-task { padding: 10px 11px 5px; border: 1px solid var(--line); border-radius: 9px; background: #fbfbfe; }
+.plan-task[data-selected="true"] {
+  border-color: var(--accent-line);
+  background: #f6f1ff;
+  box-shadow: inset 3px 0 0 var(--blue);
+  scroll-margin-block: 16px;
+}
 .plan-task-title { display: flex; align-items: flex-start; gap: 8px; font-size: 14px; font-weight: 650; overflow-wrap: anywhere; cursor: pointer; }
 .plan-task-title input { flex: none; width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--blue); }
 .plan-task-title[data-completed="true"] span { color: var(--muted); text-decoration: line-through; }
@@ -91,6 +98,70 @@
 .plan-task-actions > button:last-child { color: #973343; }
 .plan-task-form .input-group { margin-top: 10px; }
 .plan-task-form .actions { margin-top: 12px; }
+
+.card.checklist-study-note {
+  --note-line: #e8d6a3;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 400px;
+  padding: 15px 17px;
+  border-color: var(--note-line);
+  border-top: 3px solid #e3b957;
+  background: linear-gradient(180deg, #fff4d4 0, #fff9e9 105px);
+}
+.checklist-study-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--note-line);
+}
+.card.checklist-study-note h2 { font-size: 18px; }
+.checklist-study-header > span { color: #715624; font-size: 12px; }
+.checklist-study-status, .checklist-study-dates { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.checklist-study-status { margin-top: 9px; }
+.checklist-study-status .text-button { padding: 0; font-size: inherit; }
+.checklist-study-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin-top: 9px;
+  color: #6a4e1c;
+  font-size: 13px;
+}
+.checklist-study-content {
+  flex: 1;
+  min-height: 0;
+  padding-inline: 2px 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-color: #d6bb78 transparent;
+}
+.checklist-study-tasks { margin: 4px 0 0; padding-inline-start: 19px; }
+.checklist-study-content:focus-visible, .checklist-study-note:focus-visible, .plan-task:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.checklist-study-item { padding: 8px 0 5px; }
+.checklist-study-item + .checklist-study-item { border-top: 1px solid var(--note-line); }
+.checklist-study-item::marker { color: #765822; font-size: 13px; font-weight: 700; }
+.checklist-study-item-header { display: flex; align-items: start; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; }
+.checklist-study-item h3 { min-width: 0; margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.text-button.checklist-study-task-link { padding: 0; text-align: left; font: inherit; text-underline-offset: .15em; }
+.checklist-study-deadline { padding: 1px 7px; border-radius: 6px; background: #eef1f7; color: #42536b; font-size: 12px; font-weight: 650; }
+.checklist-study-deadline[data-tone="overdue"] { background: #fff0f1; color: #922535; }
+.checklist-study-deadline[data-tone="urgent"] { background: #fff1dc; color: #804718; }
+.checklist-study-deadline[data-tone="near"] { background: var(--accent-soft); color: var(--accent-hover); }
+.checklist-study-dates { margin-top: 3px; font-size: 12px; }
+.checklist-study-details { margin-top: 4px; font-size: 13px; }
+.checklist-study-details summary { width: fit-content; color: #6a4e1c; font-weight: 650; cursor: pointer; }
+.checklist-study-steps { margin: 4px 0 2px; padding-left: 18px; overflow-wrap: anywhere; }
 
 .plan-notification-trigger {
   position: relative;
@@ -187,10 +258,31 @@
 }
 .plan-reminder-toast > span { color: var(--muted); font-size: 12px; }
 
+@media (width > 1040px) {
+  .plan-rail {
+    display: flex;
+    flex-direction: column;
+    align-self: stretch;
+    /* Let the calendar set the shared row height. */
+    contain: size;
+  }
+  .plan-rail > .plan-agenda {
+    min-height: 0;
+    max-height: 60%;
+    overflow-y: auto;
+  }
+  .plan-rail > .checklist-study-note {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+  }
+}
+
 @media (max-width: 1040px) {
   .plan-layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
 }
 @media (max-width: 580px) {
+  .card.checklist-study-note { height: 360px; }
   .plan-calendar-header { padding: 12px; }
   .plan-calendar-header h2 { font-size: 18px; }
   .plan-day { min-height: 50px; padding: 3px; }

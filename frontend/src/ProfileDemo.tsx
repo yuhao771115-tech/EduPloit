@@ -181,7 +181,8 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
       <div className="workspace-content">
       {error && !isOnboarding && !showingProfile && <p className="workspace-error error" role="alert">{error}</p>}
       {pathname === "/learning" && <ChatWorkspace key="study" mode="study" onSessionExpired={onSessionExpired} />}
-      {pathname === planPath && <PlanPage onSessionExpired={onSessionExpired} onTasksChanged={() => setPlanRevision((value) => value + 1)} />}
+      {pathname === planPath && <PlanPage taskRevision={planRevision} onSessionExpired={onSessionExpired}
+        onTasksChanged={() => setPlanRevision((value) => value + 1)} />}
       {pathname === tutorPath && <ChatWorkspace key="tutor" mode="tutor" onSessionExpired={onSessionExpired} />}
       {pathname === englishPath && <ChatWorkspace key="english" mode="english" onSessionExpired={onSessionExpired} />}
       {pathname === algorithmPath && <AlgorithmWorkspace username={account.username} onSessionExpired={onSessionExpired} />}
