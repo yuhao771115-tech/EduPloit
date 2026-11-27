@@ -19,7 +19,7 @@ type Concept = {
   details?: { definition: string; key_points: string[]; example: string } | null;
 };
 type Assessment = "unknown" | "demonstrated" | "needs_review";
-type Graph = {
+export type Graph = {
   title: string;
   subject: string;
   version: string;
@@ -106,7 +106,7 @@ function KnowledgeGraphHistory({ active, disabled, onSelect, onSessionExpired }:
   </>;
 }
 
-function ConceptDetail({ graph, selected, select }: { graph: Graph; selected: Concept; select: (id: string) => void }) {
+function ConceptDetail({ graph, selected, select, embedded }: { graph: Graph; selected: Concept; select: (id: string) => void; embedded: boolean }) {
   const [tab, setTab] = useState<(typeof detailTabs)[number]>("知识内容");
   const relations = graph.relations.filter(({ source, target }) => source === selected.id || target === selected.id);
   const evidence = graph.sources.filter(({ id }) => selected.source_ids.includes(id));
@@ -151,9 +151,37 @@ function ConceptDetail({ graph, selected, select }: { graph: Graph; selected: Co
     {tab === "资料出处" && <section className="kg-evidence" aria-label="知识点出处">{evidence.map((source) => (
       <blockquote key={source.id}><strong>{source.title}</strong><p>{source.excerpt}</p></blockquote>
     ))}</section>}
-    <Link className="secondary kg-handout-link" to={{ pathname: tutorPath, search: `?${new URLSearchParams({ topic: relatedPrompt })}` }}>为此知识点生成讲义</Link>
+    {!embedded && <Link className="secondary kg-handout-link" to={{ pathname: tutorPath, search: `?${new URLSearchParams({ topic: relatedPrompt })}` }}>为此知识点生成讲义</Link>}
     <button className="secondary kg-back-to-map" type="button" onClick={() => document.getElementById("kg-course-map")?.scrollIntoView({ block: "start" })}>返回图谱</button>
   </aside>;
+}
+
+export function KnowledgeGraphPanels({ graph, nodeId, select, embedded = false }: {
+  graph: Graph; nodeId: string | null; select: (id: string) => void; embedded?: boolean;
+}) {
+  const [kind, setKind] = useState<"all" | Relation["kind"]>("all");
+  const selected = graph.nodes.find((node) => node.id === (nodeId ?? graph.focus_ids[0] ?? graph.root_id)) ?? graph.nodes[0];
+  return <div className="kg-grid">
+    <section className="card kg-graph-card" aria-label="专题关系图">
+      <header className="kg-graph-header">
+        <div><h2>{graph.title}</h2><p>{graph.nodes.length} 个知识点</p></div>
+      </header>
+      {graph.recommended_ids.length > 0 && <div className="kg-recommended"><strong>建议从这里开始</strong>
+        {graph.nodes.filter((node) => graph.recommended_ids.includes(node.id)).map(({ id, name }) => (
+          <button type="button" key={id} onClick={() => select(id)}>{name}</button>
+        ))}</div>}
+      <div className="kg-filter" role="group" aria-label="关系类型">
+        <button type="button" aria-pressed={kind === "all"} onClick={() => setKind("all")}>全部关系</button>
+        {Object.entries(relationNames).map(([id, name]) => {
+          const relationKind = id as Relation["kind"];
+          return <button key={id} type="button" data-kind={id} aria-pressed={kind === relationKind} onClick={() => setKind(relationKind)}>{name}</button>;
+        })}
+      </div>
+      <KnowledgeGraphCanvas nodes={graph.nodes} relations={graph.relations} center={graphCenter(graph)}
+        selected={selected.id} select={select} kind={kind} focus={graph.focus_ids} />
+    </section>
+    <ConceptDetail key={selected.id} graph={graph} selected={selected} select={select} embedded={embedded} />
+  </div>;
 }
 
 export function KnowledgeGraphWorkspace({ onSessionExpired }: { onSessionExpired: () => void }) {
@@ -165,15 +193,12 @@ export function KnowledgeGraphWorkspace({ onSessionExpired }: { onSessionExpired
   const [loadError, setLoadError] = useState("");
   const [generateError, setGenerateError] = useState("");
   const [generating, setGenerating] = useState(false);
-  const [kind, setKind] = useState<"all" | Relation["kind"]>("all");
   const request = useRef<AbortController | null>(null);
   const previous = useRef<{ goal: string; id: string } | null>(null);
   const graph = result?.id === viewId ? result.graph : null;
-  const selected = graph?.nodes.find((node) => node.id === (nodeId ?? graph.focus_ids[0] ?? graph.root_id)) ?? graph?.nodes[0];
 
   useEffect(() => {
     setLoadError("");
-    setKind("all");
     if (!viewId) {
       setGoal("");
       setGenerateError("");
@@ -251,26 +276,6 @@ export function KnowledgeGraphWorkspace({ onSessionExpired }: { onSessionExpired
     </form>
     {loadError && <p className="error" role="alert">{loadError}</p>}
     {viewId && !graph && !loadError && <p className="profile-muted" role="status">正在读取知识图谱…</p>}
-    {graph && selected && <div className="kg-grid">
-      <section className="card kg-graph-card" aria-label="专题关系图">
-        <header className="kg-graph-header">
-          <div><h2>{graph.title}</h2><p>{graph.nodes.length} 个知识点</p></div>
-        </header>
-        {graph.recommended_ids.length > 0 && <div className="kg-recommended"><strong>建议从这里开始</strong>
-          {graph.nodes.filter((node) => graph.recommended_ids.includes(node.id)).map(({ id, name }) => (
-            <button type="button" key={id} onClick={() => select(id)}>{name}</button>
-          ))}</div>}
-        <div className="kg-filter" role="group" aria-label="关系类型">
-          <button type="button" aria-pressed={kind === "all"} onClick={() => setKind("all")}>全部关系</button>
-          {Object.entries(relationNames).map(([id, name]) => {
-            const relationKind = id as Relation["kind"];
-            return <button key={id} type="button" data-kind={id} aria-pressed={kind === relationKind} onClick={() => setKind(relationKind)}>{name}</button>;
-          })}
-        </div>
-        <KnowledgeGraphCanvas nodes={graph.nodes} relations={graph.relations} center={graphCenter(graph)}
-          selected={selected.id} select={select} kind={kind} focus={graph.focus_ids} />
-      </section>
-      <ConceptDetail key={selected.id} graph={graph} selected={selected} select={select} />
-    </div>}
+    {graph && <KnowledgeGraphPanels key={viewId} graph={graph} nodeId={nodeId} select={select} />}
   </main>;
 }

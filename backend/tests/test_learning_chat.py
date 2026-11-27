@@ -13,7 +13,7 @@ from PIL import Image
 
 from app.learning_chat.attachments import parse_material
 from app.learning_chat.english import SPEECH_KIND, read_audio, text_material
-from app.learning_chat.handout import Handout, generate_handout
+from app.learning_chat.handout import Handout, generate_course_handout, generate_handout
 from app.learning_chat.model import build_messages
 from app.main import app
 from postgres_support import use_postgres
@@ -57,6 +57,21 @@ def queue_handout() -> dict:
 
 
 class HandoutTests(IsolatedAsyncioTestCase):
+    async def test_course_handout_covers_the_planned_outline(self) -> None:
+        outline = ["线性表", "栈和队列"]
+        payload = queue_handout()
+        payload["modules"] = [{"title": name, "body": "学习该模块的概念和应用。"} for name in reversed(outline)]
+        handout = Handout.model_validate(payload)
+        with patch("app.learning_chat.handout.request_json", side_effect=[
+            handout, handout.model_copy(update={"modules": handout.modules[:1]}),
+        ]) as generate:
+            result = await generate_course_handout("数据结构课程概览", outline)
+            self.assertEqual([item.title for item in result.modules], outline)
+            self.assertFalse(result.source_files)
+            with self.assertRaisesRegex(HTTPException, "未覆盖完整课程目录"):
+                await generate_course_handout("数据结构课程概览", outline)
+        self.assertEqual(generate.await_args.args[1]["course_outline"], outline)
+
     async def test_handout_uses_actual_evidence_and_rejects_invalid_tree(self) -> None:
         payload = queue_handout()
         payload["source_files"].append("invented.pdf")

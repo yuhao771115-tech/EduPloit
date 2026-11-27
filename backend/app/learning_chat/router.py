@@ -13,6 +13,7 @@ from sqlalchemy.engine import Connection
 from starlette.concurrency import run_in_threadpool
 
 from app import database
+from app.course_resources import BundleReference, CoursePlan, enqueue, plan_turn
 from app.custom_agents import AgentView, load_agent
 from app.learning_chat.attachments import MAX_FILE_BYTES, MAX_FILES, EvidenceImage, Material, parse_material
 from app.learning_chat.english import NO_ENGLISH, RECOGNIZED_KINDS, recognize_uploads
@@ -61,6 +62,7 @@ class MessageView(BaseModel):
     attachments: list[AttachmentView] = []
     handout: Handout | None = None
     request_id: UUID | None = None
+    resources: BundleReference | None = None
 
 
 class ThreadSummary(BaseModel):
@@ -80,6 +82,7 @@ class Exchange:
     answer: str
     materials: tuple[Material, ...]
     handout: Handout | None = None
+    resources: BundleReference | None = None
 
 
 @dataclass
@@ -108,7 +111,7 @@ class Thread:
                                    transcript=item.text if item.kind in RECOGNIZED_KINDS else None) for item in exchange.materials
                 ]),
                 MessageView(role="assistant", content=exchange.answer, handout=exchange.handout,
-                            request_id=exchange.id if exchange.handout else None),
+                            request_id=exchange.id if exchange.handout else None, resources=exchange.resources),
             ))
         return ThreadView(**self.summary().model_dump(), messages=messages)
 
@@ -134,10 +137,13 @@ def find_thread(connection: Connection, scope: ChatScope, thread_id: UUID) -> Th
         LEFT JOIN LATERAL (
             SELECT jsonb_agg(jsonb_build_object(
                 'id', u.request_id, 'question', u.content, 'answer', a.content,
-                'attachments', u.attachments, 'handout', a.handout
+                'attachments', u.attachments, 'handout', a.handout,
+                'bundle_id', j.id, 'plan', j.task_snapshot -> 'course_resource_plan'
             ) ORDER BY u.sequence_no) AS exchanges
             FROM learning_messages u JOIN learning_messages a
                 ON a.conversation_id = u.conversation_id AND a.request_id = u.request_id AND a.role = 'assistant'
+            LEFT JOIN generation_jobs j ON t.kind = 'study' AND j.user_id = t.user_id
+                AND j.idempotency_key = concat('study:', t.id, ':', u.request_id)
             WHERE u.conversation_id = t.id AND u.role = 'user'
         ) messages ON true
         WHERE t.id = :id AND t.user_id = :user_id AND t.kind = :mode AND t.status = 'active'
@@ -151,6 +157,7 @@ def find_thread(connection: Connection, scope: ChatScope, thread_id: UUID) -> Th
             Exchange(
                 UUID(item["id"]), item["question"], item["answer"], tuple(map(read_material, item["attachments"])),
                 Handout.model_validate(item["handout"]) if item["handout"] is not None else None,
+                BundleReference(id=item["bundle_id"], plan=item["plan"]) if item["plan"] is not None else None,
             )
             for item in row.exchanges
         ],
@@ -162,7 +169,10 @@ def load_thread(scope: ChatScope, thread_id: UUID) -> Thread:
         return find_thread(connection, scope, thread_id)
 
 
-def save_exchange(scope: ChatScope, thread: Thread, exchange: Exchange) -> ThreadView:
+def save_exchange(
+    scope: ChatScope, thread: Thread, exchange: Exchange,
+    plan: CoursePlan | None = None, profile_version: int | None = None,
+) -> ThreadView:
     thread.exchanges.append(exchange)
     with database.get_engine().begin() as connection:
         updated_at = connection.scalar(text("""
@@ -177,6 +187,9 @@ def save_exchange(scope: ChatScope, thread: Thread, exchange: Exchange) -> Threa
             if any(item.id == exchange.id for item in latest.exchanges):
                 return latest.view()
             raise HTTPException(409, "对话已更新，请刷新后重试。")
+        if plan is not None:
+            resources = enqueue(connection, scope.user_id, thread.id, exchange.id, plan, profile_version)
+            thread.exchanges[-1] = replace(exchange, resources=resources)
         connection.execute(text("""
             INSERT INTO learning_messages (conversation_id, request_id, role, content, attachments, handout)
             VALUES (:id, :request_id, 'user', :question, CAST(:attachments AS jsonb), NULL),
@@ -267,7 +280,13 @@ async def send_turn(
         sources = [replace(item, name=f"This turn · {item.kind} · {item.name}", text=item.text or NO_ENGLISH) for item in materials]
         sources.extend(replace(item, name=f"Earlier turn · {item.kind} · {item.name}", text=item.text or NO_ENGLISH) for item in prior)
     handout = None
-    if output == "handout":
+    plan = None
+    profile_version = None
+    if mode == "study":
+        previous = next((item.resources.plan for item in reversed(thread.exchanges) if item.resources), None)
+        decision, profile_version = await plan_turn(scope.user_id, message, history, previous)
+        answer, plan = decision.reply, decision.plan
+    elif output == "handout":
         handout_prompt = message or "请围绕本轮上传的资料选一个核心主题，生成一份图文讲义。"
         handout = await generate_handout(handout_prompt, history, sources)
         answer = handout.conversation_summary()
@@ -276,4 +295,6 @@ async def send_turn(
         answer = await generate_reply(mode, prompt, history, sources, additional_instructions=f"当前用户的角色配置为以下 JSON 数据，按平台规则使用：\n{role}")
     else:
         answer = await generate_reply(mode, prompt, history, sources)
-    return await run_in_threadpool(save_exchange, scope, thread, Exchange(request_id, message, answer, materials, handout))
+    return await run_in_threadpool(
+        save_exchange, scope, thread, Exchange(request_id, message, answer, materials, handout), plan, profile_version,
+    )

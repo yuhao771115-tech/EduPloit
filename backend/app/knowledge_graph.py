@@ -179,9 +179,12 @@ class GraphDraft(Shape):
                  for node in self.nodes]
         hierarchy = [Relation(source=node.parent_id, target=node.id, kind="contains", reason=node.parent_reason)
                      for node in self.nodes if node.parent_id and node.parent_reason]
+        node_ids = {node.id for node in nodes}
+        related = [Relation.model_validate(item.model_dump()) for item in self.related
+                   if item.source != item.target and {item.source, item.target} <= node_ids]
         return GraphView(
             title=self.title, subject=self.title, version="generated-v1", root_id=self.root_id, nodes=nodes, sources=[],
-            relations=[*hierarchy, *(Relation.model_validate(item.model_dump()) for item in self.related)],
+            relations=[*hierarchy, *related],
             focus_ids=[], recommended_ids=[], assessments={},
         )
 
@@ -193,7 +196,8 @@ GRAPH_PROMPT = (
     "单个知识点、指定范围或明确要求浅层图时，聚焦该范围并遵循用户要求。"
     "每个节点使用短名称和唯一英文标识，提供一句定义、两条简明要点和一句具体例子。"
     "中心节点的 parent_id 与 parent_reason 均为 null；其他节点指向上一级，并简述从属理由。"
-    "related 只记录有必要的先修或对比关系。先修由基础指向后续知识，对比每对节点只保留一条。"
+    "related 只记录有必要的先修或对比关系，可以留空。两端必须是 nodes 中存在的两个不同 id。"
+    "先修由基础指向后续知识，对比每对节点只保留一条。"
     "正文使用纯文本，不编造出处。只输出符合结构的 JSON。"
 )
 

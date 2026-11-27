@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import Markdown from "react-markdown";
 import { Link, useSearchParams } from "react-router";
+import { CourseResources } from "./CourseResources";
+import type { CourseBundleReference } from "./CourseResources";
 import { assistantName, DemoApiError, demoRequest } from "./demoApi";
 import { EnglishAudioRecorder } from "./EnglishAudioRecorder";
 import { PracticePanel } from "./PracticePanel";
@@ -22,6 +24,7 @@ type Message = {
   attachments: Attachment[];
   handout?: Handout | null;
   request_id?: string | null;
+  resources?: CourseBundleReference | null;
 };
 type ThreadSummary = { id: string; title: string; updated_at: string };
 type Thread = ThreadSummary & { messages: Message[] };
@@ -33,7 +36,7 @@ const emptyDraft: Draft = { text: "", files: [] };
 const allowedFiles = ".png,.jpg,.jpeg,.webp,.docx,.pdf,.pptx";
 const imageFiles = ".png,.jpg,.jpeg,.webp";
 const audioFiles = ".wav,.mp3,.webm,.ogg,.opus,.flac";
-const examples = ["解释广度优先搜索，给一个简单示例。", "怎样从零开始复习数据结构？", "帮我区分容易混淆的两个知识点。"];
+const examples = ["我想学习数据结构", "带我学习二叉树遍历", "讲解队列和栈的区别"];
 const englishExamples = ["Let's talk about my weekend.", "Can we practice ordering coffee?", "Help me improve my English writing."];
 const dateFormat = new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric" });
 
@@ -208,12 +211,12 @@ export function ChatWorkspace(props: ChatProps) {
   }
 
   return (
-    <main className="conversation-workspace" aria-label={title}>
+    <main className={`conversation-workspace${mode === "study" && !practice ? " course-conversation" : ""}`} aria-label={title}>
       <WorkspaceHeader title={title} size="compact" tone="study"
         context={custom ? "自定义智能体" : undefined}
         description={custom ? undefined : english ? "用文字、英语录音或手写英文照片开始对话。"
           : tutor ? "围绕知识点和课程资料提问，或生成可回看的图文讲义。"
-          : practice ? "完成基础小测，查看答题结果和解释。" : "从一个概念、一道题或一项复习目标开始。"}
+          : practice ? "完成基础小测，查看答题结果和解释。" : "输入课程或知识点，在对话中查看讲义、图谱和讲解视频。"}
         actions={custom ? <>
           <Link className="secondary workspace-hero-link" to="/agents">返回智能体工具</Link>
           <Link className="secondary workspace-hero-link" to={`${agentPath(custom.id)}/settings${activeId ? `?thread=${encodeURIComponent(activeId)}` : ""}`}>编辑角色</Link>
@@ -241,10 +244,10 @@ export function ChatWorkspace(props: ChatProps) {
       <section className="conversation-main" aria-label={title}>
         {practice ? <PracticePanel onSessionExpired={onSessionExpired} /> : (
           <>
-            <div className="conversation-scroll" ref={transcript}>
+            <div className="conversation-scroll" ref={transcript} aria-label="当前对话记录">
               {readError && <p className="error" role="alert">{readError}</p>}
               {activeId && !current && !readError && <p className="profile-muted" role="status">正在读取对话…</p>}
-              {!messages?.length && (!activeId || current) && (
+              {!messages?.length && (!activeId || current) && !(mode === "study" && sending) && (
                 <div className="conversation-empty">
                   <span className={`conversation-mark${english ? " english-conversation-mark" : ""}`} aria-hidden="true">
                     {custom ? Array.from(custom.name)[0] : english ? "Aa" : tutor ? "课" : "学"}
@@ -260,7 +263,7 @@ export function ChatWorkspace(props: ChatProps) {
                 </div>
               )}
               {messages?.map((message, index) => (
-                <article key={index} className={`learning-message learning-${message.role}`}>
+                <article key={message.resources?.id ?? index} className={`learning-message learning-${message.role}`}>
                   <span className="speaker">{message.role === "user" ? "你" : mode === "study" ? assistantName : title}</span>
                   <MessageAttachments attachments={message.attachments} />
                   {message.role === "user" ? message.content && <p className="question-text">{message.content}</p> : message.handout ? (
@@ -272,12 +275,16 @@ export function ChatWorkspace(props: ChatProps) {
                   ) : (
                     <div className="learning-markdown"><Markdown skipHtml disallowedElements={["img"]}>{message.content}</Markdown></div>
                   )}
+                  {message.resources && <CourseResources reference={message.resources} onSessionExpired={onSessionExpired} />}
                 </article>
               ))}
-              {sending && <p className="conversation-progress profile-muted" role="status">{pendingOutput === "handout" ? "正在编写讲义和绘制示意图…" : english && draft.files.length ? "正在识别附件并生成回复…" : "正在生成回复…"}</p>}
+              {mode === "study" && sending && draft.text.trim() && <article className="learning-message learning-user">
+                <span className="speaker">你</span><p className="question-text">{draft.text}</p>
+              </article>}
+              {sending && <p className="conversation-progress profile-muted" role="status">{pendingOutput === "handout" ? "正在编写讲义和绘制示意图…" : english && draft.files.length ? "正在识别附件并生成回复…" : mode === "study" ? "正在整理本轮学习需求…" : "正在生成回复…"}</p>}
             </div>
 
-            <form className="learning-composer" onSubmit={(event) => void send(event)}>
+            <form className="learning-composer" aria-label="消息输入" onSubmit={(event) => void send(event)}>
               {error && <p className="error" role="alert">{error}</p>}
               {draft.files.length > 0 && <ul className="attachment-list">
                 {draft.files.map((file, index) => (

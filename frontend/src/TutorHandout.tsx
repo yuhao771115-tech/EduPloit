@@ -15,6 +15,7 @@ export type Handout = {
   summary: string;
   objectives: string[];
   concepts: Point[];
+  modules?: Point[];
   example: { title: string; setup: string; figure: Figure; walkthrough: Point[] };
   comparison: { title: string; rows: { name: string; rule: string; example: string }[] };
   pitfalls: Point[];
@@ -99,6 +100,13 @@ export function TutorHandoutDialog({ handout, onClose }: {
           <ul>{handout.objectives.map((objective, index) => <li key={index}>{objective}</li>)}</ul>
         </div>
       </header>
+
+      {!!handout.modules?.length && <section className="handout-section">
+        <h3>课程知识架构</h3>
+        <div className="handout-concepts">{handout.modules.map((module) => (
+          <div key={module.title}><h4>{module.title}</h4><p>{module.body}</p></div>
+        ))}</div>
+      </section>}
 
       <section className="handout-section">
         <h3>核心概念</h3>

@@ -8,6 +8,7 @@ from pydantic import Field, StringConstraints, ValidationError, model_validator
 from app.learning_chat.attachments import Material
 from app.learning_chat.model import build_messages, complete_chat, select_evidence
 from app.profile_demo.models import Shape
+from app.profile_demo.qwen import request_json
 
 
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=48)]
@@ -82,6 +83,11 @@ class SelfCheck(Shape):
     explanation: Prose
 
 
+class CourseModule(Shape):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+    body: Prose
+
+
 class Handout(Shape):
     title: Label
     subject: Label
@@ -95,6 +101,7 @@ class Handout(Shape):
     pitfalls: list[TeachingPoint] = Field(min_length=1, max_length=3)
     self_check: SelfCheck
     source_files: list[FileName] = Field(default_factory=list, max_length=8)
+    modules: list[CourseModule] = Field(default_factory=list, max_length=10)
 
     def conversation_summary(self) -> str:
         rules = "\n".join(f"{row.name}：{row.rule}；例：{row.example}" for row in self.comparison.rows)
@@ -117,7 +124,7 @@ async def generate_handout(
     question: str, history: Sequence[tuple[str, str]], materials: Sequence[Material],
 ) -> Handout:
     schema = dumps(Handout.model_json_schema(), ensure_ascii=False)
-    instructions = f"{HANDOUT_PROMPT}\nJSON Schema：\n{schema}"
+    instructions = f"{HANDOUT_PROMPT}\nmodules 留空。\nJSON Schema：\n{schema}"
     messages, use_vision = build_messages("tutor", question, history, materials, additional_instructions=instructions)
     raw = await complete_chat(messages, use_vision=use_vision, max_tokens=4600)
     lines = raw.splitlines()
@@ -130,4 +137,26 @@ async def generate_handout(
     references, images = select_evidence(materials)
     allowed = {reference["file"] for reference in references} | {name for name, _ in images}
     handout.source_files = list(dict.fromkeys(name for name in handout.source_files if name in allowed))
+    return handout
+
+
+async def generate_course_handout(brief: str, course_outline: Sequence[str]) -> Handout:
+    instructions = (
+        "若 course_outline 非空，这是整门课导览。modules 逐项覆盖目录，每个 title 照抄该目录标题，"
+        "body 用一两句解释内容和它在整门课中的作用。核心概念提炼贯穿课程的概念。"
+        "若 course_outline 为空，modules 留空，按当前知识点生成讲义。source_files 留空。"
+        "图示、短例子和自测使用紧凑的描述。"
+    )
+    handout = await request_json(
+        f"{HANDOUT_PROMPT}\n{instructions}", {"brief": brief, "course_outline": list(course_outline)},
+        Handout, 3900, timeout_seconds=35, stream=True,
+    )
+    if course_outline:
+        by_title = {module.title: module for module in handout.modules}
+        if len(handout.modules) != len(course_outline) or by_title.keys() != set(course_outline):
+            raise HTTPException(502, "讲义未覆盖完整课程目录，可以重试。")
+        handout.modules = [by_title[title] for title in course_outline]
+    else:
+        handout.modules = []
+    handout.source_files = []
     return handout

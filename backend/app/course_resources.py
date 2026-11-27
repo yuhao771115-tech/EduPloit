@@ -1,0 +1,233 @@
+from collections.abc import Sequence
+from json import dumps
+import re
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import Field, StringConstraints, model_validator
+from sqlalchemy import text
+from sqlalchemy.engine import Connection
+from starlette.concurrency import run_in_threadpool
+
+from app import database
+from app.knowledge_graph import GraphView
+from app.learning_chat.handout import Handout
+from app.profile_demo.accounts import Account, require_account
+from app.profile_demo.models import Profile, Shape
+from app.profile_demo.qwen import request_json
+
+
+router = APIRouter(prefix="/api/profile-demo/course-resources", tags=["course-resources"])
+SignedIn = Annotated[Account, Depends(require_account)]
+ResourceKind = Literal["handout", "graph", "video"]
+RESOURCE_KINDS: tuple[ResourceKind, ...] = ("handout", "graph", "video")
+Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+Description = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=220)]
+DATA_STRUCTURES_OUTLINE = (
+    "基本概念与复杂度", "线性表", "栈和队列", "串、数组和广义表", "树、二叉树和堆",
+    "图", "查找与散列", "内部排序", "外部排序",
+)
+
+
+class CoursePlan(Shape):
+    course: Label
+    topic: Label
+    scope: Literal["overview", "topic"]
+    objectives: list[Label] = Field(min_length=1, max_length=4)
+    outline: list[Label] = Field(min_length=2, max_length=10)
+    learner_focus: Description
+    example: Description
+    preferred: ResourceKind
+    requested: list[ResourceKind] = Field(default_factory=list, max_length=3)
+
+    @model_validator(mode="after")
+    def check_outline(self) -> "CoursePlan":
+        if len(set(self.outline)) != len(self.outline):
+            raise ValueError("课程目录各条目必须使用不同标题。")
+        return self
+
+    @property
+    def kinds(self) -> tuple[ResourceKind, ...]:
+        selected = self.requested or RESOURCE_KINDS
+        return tuple(kind for kind in RESOURCE_KINDS if kind in selected)
+
+    def brief(self) -> str:
+        data = self.model_dump(exclude={"preferred", "requested"})
+        if self.scope == "overview":
+            data["requirement"] = "交付整门课程的导览，按目录覆盖所有课程模块，重点解释模块关系与学习顺序。"
+        else:
+            data["requirement"] = "聚焦本轮知识点，结合具体例子解释，保留必要的上位知识与易混概念。"
+        return "按以下共享学习方案生成本轮资源。\n" + dumps(data, ensure_ascii=False)
+
+
+class StudyDecision(Shape):
+    action: Literal["answer", "clarify", "resources"]
+    reply: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1100)]
+    plan: CoursePlan | None = None
+
+    @model_validator(mode="after")
+    def check_plan(self) -> "StudyDecision":
+        if (self.action == "resources") != (self.plan is not None):
+            raise ValueError("资源请求需要方案，澄清和答疑可直接回复。")
+        return self
+
+
+class BundleReference(Shape):
+    id: UUID
+    plan: CoursePlan
+
+
+class ResourceCard(Shape):
+    kind: ResourceKind
+    status: Literal["queued", "running", "succeeded", "failed", "cancelled"]
+    stage: str | None = None
+    error: str | None = None
+    handout: Handout | None = None
+    graph: GraphView | None = None
+    video_id: UUID | None = None
+
+
+class ResourceBundle(BundleReference):
+    cards: list[ResourceCard]
+
+
+def profile_context(user_id: UUID) -> tuple[int | None, dict]:
+    with database.get_engine().connect() as connection:
+        row = connection.execute(text("""
+            SELECT p.version, p.snapshot FROM learner_profiles l
+            JOIN profile_versions p ON p.user_id = l.user_id AND p.version = l.current_version
+            WHERE l.user_id = :user_id
+        """), {"user_id": user_id}).one_or_none()
+    if row is None:
+        return None, {}
+    profile = Profile.model_validate({key: val for key, val in row.snapshot.items() if key in Profile.model_fields})
+    return row.version, {
+        "course_background": [item.model_dump(exclude_none=True) for item in profile.knowledge_base[:8]],
+        "course_gaps": [item.model_dump(exclude={"evidence"}, exclude_none=True)
+                        for item in profile.learning_difficulties.course_gaps[:8]],
+        "time": profile.learning_time.model_dump(exclude_none=True),
+        "preferences": profile.resource_preferences.model_dump(exclude_none=True),
+    }
+
+
+STUDY_PROMPT = (
+    "你负责课程学习对话的资源编排。根据当前消息和对话上下文判断用户这一轮的意图。"
+    "当用户说想学习一门课、一个知识点，或在已知课程中只回复章节名，例如『队列』，返回 resources 并给出教学方案。"
+    "宽泛需求仍采用 overview，topic 为课程本身，outline 列出整门课的知识架构。画像用于安排学习顺序和推荐先看哪类资源，保留课程全貌。"
+    "具体需求采用 topic，course 沿用当前相关课程，topic 保留当前知识点。outline 细化该主题，例子和难度结合本轮要求与相关画像。"
+    "用户只明确要部分资源时填 requested，对应 handout、graph、video。否则 requested 留空，系统会提供三类。"
+    "遇到不确定的错字或指代且会改变课程主题时返回 clarify，reply 提出一句确认问题。"
+    "用户确认后按已确认知识点生成。对课程或知识点的具体追问，例如『队列在广度优先搜索里怎么用？』，仍返回 resources。"
+    "问候、非学习闲聊、或明确表示只要文字答复时返回 answer。"
+    "本轮明确要求优先。画像中的课程基础是用户自述，缺少信息时保留未知。reply 用简洁文字说明本轮学习内容，"
+    "生成状态与资源卡由系统展示。只返回 JSON，不声称读过未提供的教材。"
+)
+
+
+async def plan_turn(user_id: UUID, message: str, history: Sequence[tuple[str, str]], previous: CoursePlan | None) -> tuple[StudyDecision, int | None]:
+    profile_version, profile = await run_in_threadpool(profile_context, user_id)
+    normalized = "".join(message.split()).rstrip("。！!？?")
+    overview = bool(re.fullmatch(r"(?:(?:我?(?:想要|想|要)|带我|帮我|请帮我|请)?(?:学习|学|复习)(?:一下)?)?数据结构(?:这门课)?", normalized))
+    decision = await request_json(STUDY_PROMPT, {
+        "message": message,
+        "recent_turns": [(question[:500], reply[:500]) for question, reply in history[-3:]],
+        "previous_plan": previous.model_dump(include={"course", "topic", "scope", "outline"}) if previous else None,
+        "confirmed_overview": "数据结构" if overview else None,
+        "course_outline": DATA_STRUCTURES_OUTLINE if overview else None,
+        "learner": profile,
+    }, StudyDecision, 1300, timeout_seconds=20, stream=True)
+    if overview:
+        if decision.plan is None:
+            raise HTTPException(502, "课程导览暂未生成，学习需求已保留，可以重试。")
+        plan = decision.plan.model_copy(update={
+            "course": "数据结构", "topic": "数据结构", "scope": "overview", "outline": list(DATA_STRUCTURES_OUTLINE),
+        })
+        decision = decision.model_copy(update={"plan": plan})
+    return decision, profile_version
+
+
+def enqueue(connection: Connection, user_id: UUID, thread_id: UUID, request_id: UUID, plan: CoursePlan,
+            profile_version: int | None) -> BundleReference:
+    task = connection.execute(text("""
+        INSERT INTO learning_tasks (conversation_id, user_id, goal, scenario)
+        VALUES (:thread_id, :user_id, :course, 'course')
+        ON CONFLICT (conversation_id) DO UPDATE SET goal = EXCLUDED.goal,
+            version = learning_tasks.version + CASE WHEN learning_tasks.goal <> EXCLUDED.goal THEN 1 ELSE 0 END,
+            updated_at = now()
+        RETURNING id, version
+    """), {"thread_id": thread_id, "user_id": user_id, "course": plan.course}).one()
+    bundle_id = connection.scalar(text("""
+        INSERT INTO generation_jobs (user_id, task_id, profile_version, task_version, idempotency_key, task_snapshot)
+        VALUES (:user_id, :task_id, :profile, :version, :key, CAST(:snapshot AS jsonb)) RETURNING id
+    """), {"user_id": user_id, "task_id": task.id, "profile": profile_version, "version": task.version,
+           "key": f"study:{thread_id}:{request_id}", "snapshot": dumps({"course_resource_plan": plan.model_dump(mode="json")})})
+    connection.execute(text("""
+        INSERT INTO generation_job_items (job_id, task_id, user_id, resource_type)
+        SELECT :job, :task, :user_id, unnest(CAST(:kinds AS text[]))
+    """), {"job": bundle_id, "task": task.id, "user_id": user_id, "kinds": list(plan.kinds)})
+    return BundleReference(id=bundle_id, plan=plan)
+
+
+def read_bundle(bundle_id: UUID, user_id: UUID) -> ResourceBundle:
+    with database.get_engine().connect() as connection:
+        job = connection.execute(text("""
+            SELECT task_snapshot -> 'course_resource_plan' AS plan FROM generation_jobs
+            WHERE id = :job AND user_id = :user_id AND task_snapshot ? 'course_resource_plan'
+        """), {"job": bundle_id, "user_id": user_id}).one_or_none()
+        if job is None:
+            raise HTTPException(404, "未找到这组学习资源。")
+        rows = connection.execute(text("""
+            SELECT i.resource_type, i.status, i.error_code, i.lesson_job_id, v.status AS video_stage, r.content
+            FROM generation_job_items i
+            LEFT JOIN lesson_video_jobs v ON v.id = i.lesson_job_id AND v.user_id = i.user_id
+            LEFT JOIN learning_resources r ON r.job_item_id = i.id AND r.status = 'published'
+            WHERE i.job_id = :job AND i.user_id = :user_id
+        """), {"job": bundle_id, "user_id": user_id}).all()
+    records = {row.resource_type: row for row in rows}
+    cards = []
+    for kind in RESOURCE_KINDS:
+        row = records.get(kind)
+        if row is None:
+            continue
+        cards.append(ResourceCard(
+            kind=kind, status=row.status, stage=row.video_stage, error=row.error_code,
+            handout=row.content if kind == "handout" else None,
+            graph=row.content if kind == "graph" else None,
+            video_id=row.lesson_job_id if kind == "video" and row.status == "succeeded" else None,
+        ))
+    return ResourceBundle(id=bundle_id, plan=job.plan, cards=cards)
+
+
+def refresh_status(connection: Connection, bundle_id: UUID) -> None:
+    connection.execute(text("SELECT id FROM generation_jobs WHERE id = :job FOR UPDATE"), {"job": bundle_id})
+    connection.execute(text("""
+        UPDATE generation_jobs SET status = (
+            SELECT CASE
+                WHEN bool_and(status = 'queued') THEN 'queued'
+                WHEN bool_or(status IN ('queued', 'running')) THEN 'running'
+                WHEN bool_and(status = 'succeeded') THEN 'succeeded'
+                WHEN bool_or(status = 'succeeded') THEN 'partial'
+                ELSE 'failed' END
+            FROM generation_job_items WHERE job_id = :job
+        ), updated_at = now() WHERE id = :job
+    """), {"job": bundle_id})
+
+
+@router.get("/{bundle_id}")
+def bundle(bundle_id: UUID, account: SignedIn) -> ResourceBundle:
+    return read_bundle(bundle_id, account.id)
+
+
+@router.post("/{bundle_id}/{kind}/retry")
+def retry(bundle_id: UUID, kind: ResourceKind, account: SignedIn) -> ResourceBundle:
+    with database.get_engine().begin() as connection:
+        changed = connection.execute(text("""
+            UPDATE generation_job_items i SET status = 'queued', error_code = NULL, lesson_job_id = NULL,
+                lease_until = NULL, updated_at = now()
+            FROM generation_jobs j WHERE j.id = i.job_id AND j.task_snapshot ? 'course_resource_plan'
+              AND i.job_id = :job AND i.user_id = :user_id AND i.resource_type = :kind AND i.status = 'failed'
+        """), {"job": bundle_id, "user_id": account.id, "kind": kind})
+        if changed.rowcount:
+            refresh_status(connection, bundle_id)
+    return read_bundle(bundle_id, account.id)

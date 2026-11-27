@@ -62,6 +62,10 @@ class CatalogTests(IsolatedAsyncioTestCase):
         self.assertIn("各价格", view.nodes[1].details.definition)
 
         invalid = demand_draft().model_dump()
+        invalid["related"].append({
+            "source": "demand", "target": "missing", "kind": "compare", "reason": "模型引用了未输出的节点。",
+        })
+        self.assertEqual(GraphDraft.model_validate(invalid).to_view(), view)
         invalid["nodes"][1]["parent_id"] = "supply"
         invalid["nodes"][2]["parent_id"] = "demand"
         with self.assertRaisesRegex(ValidationError, "层级不可成环"):

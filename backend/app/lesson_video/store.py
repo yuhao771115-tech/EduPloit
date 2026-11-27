@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import text
+from sqlalchemy.engine import Connection
 
 from app import database
 from app.lesson_video.models import CreateLesson, LessonJob, LessonPlan, Status
@@ -28,17 +29,21 @@ def get_job(user_id: UUID, job_id: UUID) -> LessonJob:
 
 
 def reserve(user_id: UUID, request: CreateLesson) -> LessonJob:
-    params = {"user_id": user_id, **request.model_dump()}
     with database.get_engine().begin() as connection:
+        return reserve_on(connection, user_id, request)
+
+
+def reserve_on(connection: Connection, user_id: UUID, request: CreateLesson, plan: LessonPlan | None = None) -> LessonJob:
+    params = {"user_id": user_id, **request.model_dump(), "plan": plan.model_dump_json() if plan else None}
+    row = connection.execute(text("""
+        INSERT INTO lesson_video_jobs (user_id, request_id, prompt, presenter, plan)
+        VALUES (:user_id, :request_id, :prompt, :presenter, CAST(:plan AS jsonb))
+        ON CONFLICT (user_id, request_id) DO NOTHING RETURNING *
+    """), params).mappings().one_or_none()
+    if row is None:
         row = connection.execute(text("""
-            INSERT INTO lesson_video_jobs (user_id, request_id, prompt, presenter)
-            VALUES (:user_id, :request_id, :prompt, :presenter)
-            ON CONFLICT (user_id, request_id) DO NOTHING RETURNING *
-        """), params).mappings().one_or_none()
-        if row is None:
-            row = connection.execute(text("""
-                SELECT * FROM lesson_video_jobs WHERE user_id = :user_id AND request_id = :request_id
-            """), params).mappings().one()
+            SELECT * FROM lesson_video_jobs WHERE user_id = :user_id AND request_id = :request_id
+        """), params).mappings().one()
     job = LessonJob.model_validate(row)
     if (job.prompt, job.presenter) != (request.prompt, request.presenter):
         raise HTTPException(409, "请求编号已用于另一条视频任务。")
