@@ -117,6 +117,12 @@ $env:PYTHONPATH = 'backend'
 
 图像和视频使用同一密钥调用万相 2.6 异步接口。媒体 API 默认沿用聊天 API 所在的地域域名，独立业务空间可设置 `DASHSCOPE_MEDIA_BASE_URL`。PostgreSQL 保留任务状态和历史，完成的 PNG 与 MP4 默认保存在项目的 `.tools/generated-media`，可通过 `MEDIA_STORAGE_DIR` 指定存储目录。[文生图接口](https://help.aliyun.com/zh/model-studio/text-to-image-v2-api-reference) · [文生视频接口](https://help.aliyun.com/zh/model-studio/legacy-wan-text-to-video-api-reference)
 
+### 知识点讲解视频
+
+进入「智能体工具 → 知识点讲解视频智能体」，输入知识点和卡住的问题，选择男助教晨煦或女助教芊悦并生成微课。Qwen 编写分镜，百炼语音模型按句配音，FFmpeg 合成角色、字幕和步骤画面。支持概念要点、流程步骤及代码高亮。BFS 示例额外使用程序计算无权图遍历和队列变化。
+
+运行前升级数据库迁移，并确保服务器可以从 PATH 找到带 `libx264` 编码器的 FFmpeg，以及可用的中文字体。可通过 `LESSON_VIDEO_FFMPEG` 和 `LESSON_VIDEO_FONT` 指定路径。成片默认保存在 `.tools/lesson-videos`，可用 `LESSON_VIDEO_DIR` 指定其他目录。讲解分镜、状态和历史按账号保存在 PostgreSQL。
+
 可单独运行模型检查。它向百炼发送一条简短的测试对话和一条测试文本，验证结构化输出与向量维度。
 
 ```powershell

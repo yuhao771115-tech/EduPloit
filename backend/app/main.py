@@ -14,6 +14,8 @@ from app.custom_agents import router as custom_agents_router
 from app.database import get_engine
 from app.diagram_agent import router as diagram_router
 from app.learning_chat.router import router as learning_chat_router
+from app.lesson_video.router import router as lesson_video_router
+from app.lesson_video.worker import poll_lesson_videos
 from app.media_agent.router import router as media_router
 from app.media_agent.worker import poll_media_jobs
 from app.plan_checklist import router as plan_checklist_router
@@ -25,12 +27,13 @@ from app.settings import get_settings
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    worker = asyncio.create_task(poll_media_jobs())
+    workers = [asyncio.create_task(poll_media_jobs()), asyncio.create_task(poll_lesson_videos())]
     try:
         yield
     finally:
-        worker.cancel()
-        await asyncio.gather(worker, return_exceptions=True)
+        for worker in workers:
+            worker.cancel()
+        await asyncio.gather(*workers, return_exceptions=True)
 
 
 app = FastAPI(title="EduPloit API", lifespan=lifespan)
@@ -40,6 +43,7 @@ app.include_router(learning_chat_router)
 app.include_router(custom_agents_router)
 app.include_router(presentation_router)
 app.include_router(media_router)
+app.include_router(lesson_video_router)
 app.include_router(diagram_router)
 app.include_router(plan_checklist_router)
 app.include_router(prompt_refinement_router)

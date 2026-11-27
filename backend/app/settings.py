@@ -30,7 +30,11 @@ class Settings(BaseSettings):
     dashscope_media_base_url: str | None = None
     dashscope_image_model: str = "wan2.6-t2i"
     dashscope_video_model: str = "wan2.6-t2v"
+    dashscope_tts_model: str = "qwen3-tts-flash"
     media_storage_dir: Path = Path(__file__).resolve().parents[2] / ".tools" / "generated-media"
+    lesson_video_dir: Path = Path(__file__).resolve().parents[2] / ".tools" / "lesson-videos"
+    lesson_video_ffmpeg: str = "ffmpeg"
+    lesson_video_font: Path | None = None
     presentation_template_dir: Path = Path(__file__).resolve().parents[2] / ".tools" / "presentation-template-library"
 
     @property

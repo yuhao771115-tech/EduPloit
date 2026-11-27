@@ -42,7 +42,9 @@ def failure(status: int, code: object) -> ProviderFailure:
     return ProviderFailure("模型服务未完成这次生成，请稍后重试。")
 
 
-async def request_json(method: str, path: str, *, payload: dict | None = None) -> dict:
+async def request_json(
+    method: str, path: str, *, payload: dict | None = None, asynchronous: bool = True, timeout: float = 18,
+) -> dict:
     settings = get_settings()
     key = settings.dashscope_api_key.get_secret_value().strip() if settings.dashscope_api_key else ""
     if not key:
@@ -53,10 +55,10 @@ async def request_json(method: str, path: str, *, payload: dict | None = None) -
     if url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment:
         raise ProviderFailure("请检查百炼媒体 API 地址。")
     headers = {"Authorization": f"Bearer {key}"}
-    if payload is not None:
+    if payload is not None and asynchronous:
         headers["X-DashScope-Async"] = "enable"
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(18, connect=6), follow_redirects=False) as client:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=6), follow_redirects=False) as client:
             response = await client.request(method, base + path, json=payload, headers=headers)
     except httpx.RequestError as error:
         raise ProviderFailure("连接模型服务超时或失败，请稍后再试。", transient=True) from error

@@ -10,11 +10,13 @@ export const presentationPath = "/agents/presentation";
 export const imagePath = "/agents/image";
 export const diagramPath = "/agents/diagram";
 export const videoPath = "/agents/video";
+export const lessonVideoPath = "/agents/lesson-video";
 
 const agents = [
   { name: "课程辅导智能体", mark: "课", color: "indigo", group: "study", path: tutorPath, description: "上传讲义、课件或习题，围绕课程内容提问。" },
   { name: "英语练习智能体", mark: "Aa", color: "teal", group: "study", path: englishPath, description: "用英语对话，转写录音，识别手写英文。" },
   { name: "算法练习智能体", mark: "{ }", color: "blue", group: "study", path: algorithmPath, description: "评估基础，按计划练题，提交代码并查看判题结果。" },
+  { name: "知识点讲解视频智能体", mark: "讲", color: "teal", group: "study", path: lessonVideoPath, description: "选一位卡通助教，把代码和算法步骤讲成微课。" },
   { name: "PPT生成智能体", mark: "PPT", color: "amber", group: "create", path: presentationPath, description: "对话拟定大纲，确认后生成并下载演示文稿。" },
   { name: "图片生成智能体", mark: "图", color: "rose", group: "create", path: imagePath, description: "用文字生成教学插图、封面和示意图。" },
   { name: "计算机绘图智能体", mark: "▦", color: "indigo", group: "create", path: diagramPath, description: "为课程报告绘制数据流图、时序图等六类技术图。" },

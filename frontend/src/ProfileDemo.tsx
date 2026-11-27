@@ -5,12 +5,13 @@ import { assistantName, DemoApiError, demoRequest } from "./demoApi";
 import type { DemoAccount, Interview, Question } from "./demoApi";
 import { ProfilePage } from "./ProfilePage";
 import type { AcademicBackground, FeedbackPreference, InterviewAnswers } from "./ProfilePage";
-import { AgentToolsPage, algorithmPath, diagramPath, englishPath, imagePath, presentationPath, tutorPath, videoPath } from "./WorkspacePages";
+import { AgentToolsPage, algorithmPath, diagramPath, englishPath, imagePath, lessonVideoPath, presentationPath, tutorPath, videoPath } from "./WorkspacePages";
 import { AlgorithmWorkspace } from "./AlgorithmWorkspace";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { CustomAgentPages } from "./CustomAgentPages";
 import { customAgentsPath } from "./customAgents";
 import { MediaWorkspace } from "./MediaWorkspace";
+import { LessonVideoWorkspace } from "./LessonVideoWorkspace";
 import { PlanNotifications } from "./PlanNotifications";
 import { PlanPage } from "./PlanPage";
 import { planPath } from "./planChecklist";
@@ -153,7 +154,7 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
   const isOnboarding = pathname === "/onboarding";
   const isCustomAgent = pathname === customAgentsPath || pathname.startsWith(`${customAgentsPath}/`);
   if (!profile && !isOnboarding) return <Navigate replace to="/onboarding" />;
-  if (profile && !isOnboarding && !isCustomAgent && ![tutorPath, englishPath, algorithmPath, presentationPath, imagePath, diagramPath, videoPath].includes(pathname)
+  if (profile && !isOnboarding && !isCustomAgent && ![tutorPath, englishPath, algorithmPath, presentationPath, imagePath, diagramPath, videoPath, lessonVideoPath].includes(pathname)
     && !sections.some(({ path }) => path === pathname)) {
     return <Navigate replace to="/profile" />;
   }
@@ -193,6 +194,7 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
         <DiagramWorkspace onSessionExpired={onSessionExpired} />
       </Suspense>}
       {pathname === videoPath && <MediaWorkspace key="video" kind="video" onSessionExpired={onSessionExpired} />}
+      {pathname === lessonVideoPath && <LessonVideoWorkspace onSessionExpired={onSessionExpired} />}
       {isCustomAgent && <CustomAgentPages onSessionExpired={onSessionExpired} />}
       {pathname === "/agents" && <AgentToolsPage onSessionExpired={onSessionExpired} />}
       {profile && <div hidden={pathname !== presentationPath}><PresentationAgent onSessionExpired={onSessionExpired} /></div>}
