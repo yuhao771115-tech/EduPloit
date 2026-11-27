@@ -6,6 +6,8 @@ import { assistantName, DemoApiError, demoRequest } from "./demoApi";
 import { EnglishAudioRecorder } from "./EnglishAudioRecorder";
 import { PracticePanel } from "./PracticePanel";
 import { PromptInput } from "./PromptInput";
+import { TutorHandoutDialog } from "./TutorHandout";
+import type { Handout } from "./TutorHandout";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import { agentPath } from "./customAgents";
 
@@ -14,11 +16,18 @@ type ChatProps = { onSessionExpired: () => void } & (
   { mode: Mode } | { mode: "custom"; agent: { id: string; name: string; greeting: string } }
 );
 type Attachment = { name: string; kind: string; truncated: boolean; transcript?: string | null };
-type Message = { role: "user" | "assistant"; content: string; attachments: Attachment[] };
+type Message = {
+  role: "user" | "assistant";
+  content: string;
+  attachments: Attachment[];
+  handout?: Handout | null;
+  request_id?: string | null;
+};
 type ThreadSummary = { id: string; title: string; updated_at: string };
 type Thread = ThreadSummary & { messages: Message[] };
 type Draft = { text: string; files: File[] };
-type Attempt = { requestId: string; threadId: string | null };
+type Output = "reply" | "handout";
+type Attempt = { requestId: string; threadId: string | null; output: Output };
 
 const emptyDraft: Draft = { text: "", files: [] };
 const allowedFiles = ".png,.jpg,.jpeg,.webp,.docx,.pdf,.pptx";
@@ -61,13 +70,17 @@ export function ChatWorkspace(props: ChatProps) {
   const activeId = params.get("id");
   const practice = mode === "study" && params.has("practice");
   const draftKey = activeId ?? "new";
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [drafts, setDrafts] = useState<Record<string, Draft>>((): Record<string, Draft> => {
+    const topic = tutor && !activeId ? params.get("topic")?.trim().slice(0, 4000) : undefined;
+    return topic ? { new: { text: topic, files: [] } } : {};
+  });
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
   const [thread, setThread] = useState<Thread | null>(null);
   const [listStatus, setListStatus] = useState("正在读取历史…");
   const [readError, setReadError] = useState("");
   const [error, setError] = useState("");
-  const [sending, setSending] = useState(false);
+  const [pendingOutput, setPendingOutput] = useState<Output | null>(null);
+  const [openHandout, setOpenHandout] = useState<Handout | null>(null);
   const [recording, setRecording] = useState(false);
   const inFlight = useRef(false);
   const mounted = useRef(true);
@@ -77,6 +90,7 @@ export function ChatWorkspace(props: ChatProps) {
   const draft = drafts[draftKey] ?? emptyDraft;
   const current = activeId === thread?.id ? thread : null;
   const messages = current?.messages;
+  const sending = pendingOutput !== null;
   const composerDisabled = sending || Boolean(activeId && !current);
   const hasAudio = draft.files.some(isAudio);
 
@@ -153,16 +167,22 @@ export function ChatWorkspace(props: ChatProps) {
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (inFlight.current || recording || (!draft.text.trim() && !draft.files.length) || (activeId && !current)) return;
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    const output: Output = tutor && submitter instanceof HTMLButtonElement && submitter.value === "handout" ? "handout" : "reply";
     inFlight.current = true;
-    setSending(true);
+    setPendingOutput(output);
     setError("");
     try {
-      const attempt = attempts.current[draftKey] ?? { requestId: crypto.randomUUID(), threadId: activeId };
+      const previous = attempts.current[draftKey];
+      const attempt: Attempt = previous?.output === output ? previous : {
+        requestId: crypto.randomUUID(), threadId: previous?.threadId ?? activeId, output,
+      };
       attempts.current[draftKey] = attempt;
       if (!attempt.threadId) attempt.threadId = (await demoRequest<Thread>(`${api}${scopeQuery}`, "POST")).id;
       const form = new FormData();
       form.append("message", draft.text);
       form.append("request_id", attempt.requestId);
+      if (output === "handout") form.append("output", output);
       draft.files.forEach((file) => form.append("files", file));
       const updated = await demoRequest<Thread>(`${api}/${attempt.threadId}/turns${scopeQuery}`, "POST", form);
       if (!mounted.current) return;
@@ -173,14 +193,17 @@ export function ChatWorkspace(props: ChatProps) {
       if (active.current === activeId) {
         setThread(updated);
         if (!activeId) setParams({ id: updated.id }, { replace: true });
+        if (output === "handout") {
+          setOpenHandout(updated.messages.find((message) => message.request_id === attempt.requestId)?.handout ?? null);
+        }
       }
     } catch (reason) {
       if (!mounted.current) return;
       if (reason instanceof DemoApiError && reason.status === 401) onSessionExpired();
-      else setError(reason instanceof DemoApiError ? reason.message : "发送失败，输入与附件已保留，可以重试。");
+      else setError(reason instanceof DemoApiError ? reason.message : "请求失败，输入与附件已保留，可以重试。");
     } finally {
       inFlight.current = false;
-      if (mounted.current) setSending(false);
+      if (mounted.current) setPendingOutput(null);
     }
   }
 
@@ -189,7 +212,7 @@ export function ChatWorkspace(props: ChatProps) {
       <WorkspaceHeader title={title} size="compact" tone="study"
         context={custom ? "自定义智能体" : undefined}
         description={custom ? undefined : english ? "用文字、英语录音或手写英文照片开始对话。"
-          : tutor ? "上传课件、讲义或习题图片，也可以直接提问。"
+          : tutor ? "围绕知识点和课程资料提问，或生成可回看的图文讲义。"
           : practice ? "完成基础小测，查看答题结果和解释。" : "从一个概念、一道题或一项复习目标开始。"}
         actions={custom ? <>
           <Link className="secondary workspace-hero-link" to="/agents">返回智能体工具</Link>
@@ -240,12 +263,18 @@ export function ChatWorkspace(props: ChatProps) {
                 <article key={index} className={`learning-message learning-${message.role}`}>
                   <span className="speaker">{message.role === "user" ? "你" : mode === "study" ? assistantName : title}</span>
                   <MessageAttachments attachments={message.attachments} />
-                  {message.role === "user" ? message.content && <p className="question-text">{message.content}</p> : (
+                  {message.role === "user" ? message.content && <p className="question-text">{message.content}</p> : message.handout ? (
+                    <div className="tutor-handout-card">
+                      <h3>{message.handout.title}</h3>
+                      <p>{message.handout.summary}</p>
+                      <button className="secondary" type="button" onClick={() => setOpenHandout(message.handout ?? null)}>打开图文讲义</button>
+                    </div>
+                  ) : (
                     <div className="learning-markdown"><Markdown skipHtml disallowedElements={["img"]}>{message.content}</Markdown></div>
                   )}
                 </article>
               ))}
-              {sending && <p className="conversation-progress profile-muted" role="status">{english && draft.files.length ? "正在识别附件并生成回复…" : "正在生成回复…"}</p>}
+              {sending && <p className="conversation-progress profile-muted" role="status">{pendingOutput === "handout" ? "正在编写讲义和绘制示意图…" : english && draft.files.length ? "正在识别附件并生成回复…" : "正在生成回复…"}</p>}
             </div>
 
             <form className="learning-composer" onSubmit={(event) => void send(event)}>
@@ -260,7 +289,7 @@ export function ChatWorkspace(props: ChatProps) {
                 ))}
               </ul>}
               <PromptInput key={draftKey} label={custom ? "发送给自定义智能体的消息" : english ? "你的英语练习消息" : "你的学习问题"}
-                placeholder={custom ? "输入消息，开始对话…" : english ? "输入英语消息，或添加语音与手写图片…" : tutor ? "输入问题或添加资料…" : "输入你想学习的问题…"}
+                placeholder={custom ? "输入消息，开始对话…" : english ? "输入英语消息，或添加语音与手写图片…" : tutor ? "输入问题、讲义主题或添加资料…" : "输入你想学习的问题…"}
                 rows={2} maxLength={4000} value={draft.text} disabled={composerDisabled || recording}
                 scope={mode} context={draft.files.length ? `本轮附有 ${draft.files.length} 个附件。` : ""}
                 onChange={(text) => updateDraft({ ...draft, text })} onSessionExpired={onSessionExpired} />
@@ -286,13 +315,18 @@ export function ChatWorkspace(props: ChatProps) {
                   </label>
                 </>}
                 <button className="primary" type="submit" disabled={composerDisabled || recording || (!draft.text.trim() && !draft.files.length)}>
-                  {sending ? "发送中…" : "发送"}
+                  {pendingOutput === "reply" ? "发送中…" : "发送"}
                 </button>
+                {tutor && <button className="secondary handout-compose-button" type="submit" value="handout"
+                  disabled={composerDisabled || (!draft.text.trim() && !draft.files.length)}>
+                  {pendingOutput === "handout" ? "生成中…" : "生成图文讲义"}
+                </button>}
               </div>
             </form>
           </>
         )}
       </section>
+      {openHandout && <TutorHandoutDialog handout={openHandout} onClose={() => setOpenHandout(null)} />}
     </main>
   );
 }

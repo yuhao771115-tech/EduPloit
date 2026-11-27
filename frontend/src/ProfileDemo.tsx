@@ -5,7 +5,7 @@ import { assistantName, DemoApiError, demoRequest } from "./demoApi";
 import type { DemoAccount, Interview, Question } from "./demoApi";
 import { ProfilePage } from "./ProfilePage";
 import type { AcademicBackground, FeedbackPreference, InterviewAnswers } from "./ProfilePage";
-import { AgentToolsPage, algorithmPath, diagramPath, englishPath, imagePath, lessonVideoPath, presentationPath, tutorPath, videoPath } from "./WorkspacePages";
+import { AgentToolsPage, algorithmPath, diagramPath, englishPath, imagePath, knowledgeGraphPath, lessonVideoPath, presentationPath, tutorPath, videoPath } from "./WorkspacePages";
 import { AlgorithmWorkspace } from "./AlgorithmWorkspace";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { CustomAgentPages } from "./CustomAgentPages";
@@ -20,6 +20,7 @@ import { WorkspaceHeader } from "./WorkspaceHeader";
 import "./planChecklist.css";
 
 const DiagramWorkspace = lazy(() => import("./DiagramWorkspace").then((module) => ({ default: module.DiagramWorkspace })));
+const KnowledgeGraphWorkspace = lazy(() => import("./KnowledgeGraphWorkspace").then((module) => ({ default: module.KnowledgeGraphWorkspace })));
 
 const sections = [
   { path: "/profile", label: "个人信息", mark: "◉" },
@@ -154,7 +155,7 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
   const isOnboarding = pathname === "/onboarding";
   const isCustomAgent = pathname === customAgentsPath || pathname.startsWith(`${customAgentsPath}/`);
   if (!profile && !isOnboarding) return <Navigate replace to="/onboarding" />;
-  if (profile && !isOnboarding && !isCustomAgent && ![tutorPath, englishPath, algorithmPath, presentationPath, imagePath, diagramPath, videoPath, lessonVideoPath].includes(pathname)
+  if (profile && !isOnboarding && !isCustomAgent && ![tutorPath, englishPath, algorithmPath, presentationPath, imagePath, diagramPath, videoPath, lessonVideoPath, knowledgeGraphPath].includes(pathname)
     && !sections.some(({ path }) => path === pathname)) {
     return <Navigate replace to="/profile" />;
   }
@@ -195,6 +196,9 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
       </Suspense>}
       {pathname === videoPath && <MediaWorkspace key="video" kind="video" onSessionExpired={onSessionExpired} />}
       {pathname === lessonVideoPath && <LessonVideoWorkspace onSessionExpired={onSessionExpired} />}
+      {pathname === knowledgeGraphPath && <Suspense fallback={<p className="workspace profile-muted" role="status">正在加载知识图谱…</p>}>
+        <KnowledgeGraphWorkspace onSessionExpired={onSessionExpired} />
+      </Suspense>}
       {isCustomAgent && <CustomAgentPages onSessionExpired={onSessionExpired} />}
       {pathname === "/agents" && <AgentToolsPage onSessionExpired={onSessionExpired} />}
       {profile && <div hidden={pathname !== presentationPath}><PresentationAgent onSessionExpired={onSessionExpired} /></div>}

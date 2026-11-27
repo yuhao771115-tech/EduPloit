@@ -13,6 +13,7 @@ from app.algorithm_agent.router import router as algorithm_router
 from app.custom_agents import router as custom_agents_router
 from app.database import get_engine
 from app.diagram_agent import router as diagram_router
+from app.knowledge_graph import router as knowledge_graph_router
 from app.learning_chat.router import router as learning_chat_router
 from app.lesson_video.router import router as lesson_video_router
 from app.lesson_video.worker import poll_lesson_videos
@@ -45,6 +46,7 @@ app.include_router(presentation_router)
 app.include_router(media_router)
 app.include_router(lesson_video_router)
 app.include_router(diagram_router)
+app.include_router(knowledge_graph_router)
 app.include_router(plan_checklist_router)
 app.include_router(prompt_refinement_router)
 redis_client = Redis.from_url(

@@ -1,7 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
+from json import dumps
 from threading import Barrier
-from unittest import TestCase
+from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import patch
 from uuid import uuid4
 from zipfile import ZipFile
@@ -12,6 +13,7 @@ from PIL import Image
 
 from app.learning_chat.attachments import parse_material
 from app.learning_chat.english import SPEECH_KIND, read_audio, text_material
+from app.learning_chat.handout import Handout, generate_handout
 from app.learning_chat.model import build_messages
 from app.main import app
 from postgres_support import use_postgres
@@ -30,6 +32,48 @@ def word_material() -> bytes:
         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
         '<w:body><w:p><w:r><w:t>FIFO 队列</w:t></w:r></w:p></w:body></w:document>'
     )})
+
+
+def queue_handout() -> dict:
+    return {
+        "title": "认识队列", "subject": "数据结构", "audience": "入门", "minutes": 5,
+        "summary": "用排队解释先进先出。", "objectives": ["理解队列", "推导出队顺序"],
+        "concepts": [{"title": "队首", "body": "从队首移除。"}, {"title": "队尾", "body": "从队尾加入。"}],
+        "example": {
+            "title": "A 和 B 排队", "setup": "A 先到，B 后到。",
+            "figure": {"kind": "flow", "caption": "排队过程", "steps": [
+                {"title": "入队", "body": "依次加入 A 和 B。"}, {"title": "出队", "body": "移除 A。"},
+            ]},
+            "walkthrough": [{"title": "加入", "body": "A 在队首。"}, {"title": "取出", "body": "先取 A。"}],
+        },
+        "comparison": {"title": "队列与栈", "rows": [
+            {"name": "队列", "rule": "先进先出", "example": "先取 A"},
+            {"name": "栈", "rule": "后进先出", "example": "先取 B"},
+        ]},
+        "pitfalls": [{"title": "看清取出位置", "body": "队列从队首取出。"}],
+        "self_check": {"question": "A、B 依次出队后还剩什么？", "answer": "空队列", "explanation": "两个元素都已取出。"},
+        "source_files": ["reference.docx"],
+    }
+
+
+class HandoutTests(IsolatedAsyncioTestCase):
+    async def test_handout_uses_actual_evidence_and_rejects_invalid_tree(self) -> None:
+        payload = queue_handout()
+        payload["source_files"].append("invented.pdf")
+        material = parse_material("reference.docx", word_material())
+        with patch("app.learning_chat.handout.complete_chat", return_value=dumps(payload)) as chat:
+            result = await generate_handout("讲解队列", [], [material])
+            self.assertEqual(result.source_files, ["reference.docx"])
+            self.assertIn("FIFO 队列", chat.await_args.args[0][-1]["content"])
+        payload["example"]["figure"] = {
+            "kind": "tree", "caption": "存在环", "root": "A", "nodes": [
+                {"label": "A", "left": "B"}, {"label": "B", "left": "A"},
+            ],
+        }
+        with patch("app.learning_chat.handout.complete_chat", return_value=dumps(payload)):
+            with self.assertRaises(HTTPException) as error:
+                await generate_handout("讲解二叉树", [], [])
+        self.assertEqual(error.exception.status_code, 502)
 
 
 class MaterialTests(TestCase):
@@ -131,6 +175,27 @@ class LearningChatTests(TestCase):
         self.assertEqual((concept["score"], concept["samples"]), (59, 3))
         self.assertAlmostEqual(sum(skill["weight"] for skill in concept["skills"]), 1)
         self.assertTrue(all(axis["status"] == "pending" for axis in assessment["axes"][1:]))
+
+    def test_handout_generation_is_persisted_in_tutor_history(self) -> None:
+        url = self.base + "/chat/tutor/threads"
+        thread_url = f"{url}/{self.client.post(url).json()['id']}"
+        request_id = str(uuid4())
+        payload = {"request_id": request_id, "output": "handout"}
+        files = {"files": ("reference.docx", word_material())}
+        handout = Handout.model_validate(queue_handout())
+        with patch("app.learning_chat.router.generate_handout", return_value=handout) as generate:
+            response = self.client.post(thread_url + "/turns", data=payload, files=files)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(self.client.post(thread_url + "/turns", data=payload, files=files).json(), response.json())
+            self.assertEqual(generate.await_count, 1)
+            self.assertEqual(generate.await_args.args[2][0].text, "FIFO 队列")
+        messages = self.client.get(thread_url).json()["messages"]
+        self.assertEqual(messages[1]["request_id"], request_id)
+        self.assertEqual(messages[1]["handout"], handout.model_dump(mode="json"))
+        with patch("app.learning_chat.router.generate_reply", return_value="因为队列先进先出。") as reply:
+            follow_up = {"request_id": str(uuid4()), "message": "例子里为什么先取 A？"}
+            self.assertEqual(self.client.post(thread_url + "/turns", data=follow_up).status_code, 200)
+            self.assertIn("认识队列", reply.await_args.args[2][0][1])
 
     def test_english_transcripts_are_preserved_and_available_for_follow_ups(self) -> None:
         url = self.base + "/chat/english/threads"

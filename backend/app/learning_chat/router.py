@@ -3,7 +3,7 @@ from base64 import b64decode, b64encode
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from json import dumps
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -16,6 +16,7 @@ from app import database
 from app.custom_agents import AgentView, load_agent
 from app.learning_chat.attachments import MAX_FILE_BYTES, MAX_FILES, EvidenceImage, Material, parse_material
 from app.learning_chat.english import NO_ENGLISH, RECOGNIZED_KINDS, recognize_uploads
+from app.learning_chat.handout import Handout, generate_handout
 from app.learning_chat.model import MAX_CONTEXT_IMAGES, ChatMode, generate_reply
 from app.profile_demo.accounts import Account, require_account
 
@@ -58,6 +59,8 @@ class MessageView(BaseModel):
     role: str
     content: str
     attachments: list[AttachmentView] = []
+    handout: Handout | None = None
+    request_id: UUID | None = None
 
 
 class ThreadSummary(BaseModel):
@@ -76,6 +79,7 @@ class Exchange:
     question: str
     answer: str
     materials: tuple[Material, ...]
+    handout: Handout | None = None
 
 
 @dataclass
@@ -103,7 +107,8 @@ class Thread:
                     AttachmentView(name=item.name, kind=item.kind, truncated=item.truncated,
                                    transcript=item.text if item.kind in RECOGNIZED_KINDS else None) for item in exchange.materials
                 ]),
-                MessageView(role="assistant", content=exchange.answer),
+                MessageView(role="assistant", content=exchange.answer, handout=exchange.handout,
+                            request_id=exchange.id if exchange.handout else None),
             ))
         return ThreadView(**self.summary().model_dump(), messages=messages)
 
@@ -128,7 +133,8 @@ def find_thread(connection: Connection, scope: ChatScope, thread_id: UUID) -> Th
         FROM learning_conversations t
         LEFT JOIN LATERAL (
             SELECT jsonb_agg(jsonb_build_object(
-                'id', u.request_id, 'question', u.content, 'answer', a.content, 'attachments', u.attachments
+                'id', u.request_id, 'question', u.content, 'answer', a.content,
+                'attachments', u.attachments, 'handout', a.handout
             ) ORDER BY u.sequence_no) AS exchanges
             FROM learning_messages u JOIN learning_messages a
                 ON a.conversation_id = u.conversation_id AND a.request_id = u.request_id AND a.role = 'assistant'
@@ -142,7 +148,10 @@ def find_thread(connection: Connection, scope: ChatScope, thread_id: UUID) -> Th
     return Thread(
         id=thread_id, updated_at=row.updated_at, revision=row.revision,
         exchanges=[
-            Exchange(UUID(item["id"]), item["question"], item["answer"], tuple(map(read_material, item["attachments"])))
+            Exchange(
+                UUID(item["id"]), item["question"], item["answer"], tuple(map(read_material, item["attachments"])),
+                Handout.model_validate(item["handout"]) if item["handout"] is not None else None,
+            )
             for item in row.exchanges
         ],
     )
@@ -169,12 +178,13 @@ def save_exchange(scope: ChatScope, thread: Thread, exchange: Exchange) -> Threa
                 return latest.view()
             raise HTTPException(409, "对话已更新，请刷新后重试。")
         connection.execute(text("""
-            INSERT INTO learning_messages (conversation_id, request_id, role, content, attachments)
-            VALUES (:id, :request_id, 'user', :question, CAST(:attachments AS jsonb)),
-                   (:id, :request_id, 'assistant', :answer, '[]'::jsonb)
+            INSERT INTO learning_messages (conversation_id, request_id, role, content, attachments, handout)
+            VALUES (:id, :request_id, 'user', :question, CAST(:attachments AS jsonb), NULL),
+                   (:id, :request_id, 'assistant', :answer, '[]'::jsonb, CAST(:handout AS jsonb))
         """), {
             "id": thread.id, "request_id": exchange.id, "question": exchange.question, "answer": exchange.answer,
             "attachments": dumps([serialize_material(item) for item in exchange.materials], ensure_ascii=False),
+            "handout": exchange.handout.model_dump_json() if exchange.handout else None,
         })
         thread.updated_at = updated_at
         return thread.view()
@@ -216,9 +226,12 @@ async def send_turn(
     request_id: Annotated[UUID, Form()],
     message: Annotated[str, Form(max_length=4000)] = "",
     files: Annotated[list[UploadFile] | None, File()] = None,
+    output: Annotated[Literal["reply", "handout"], Form()] = "reply",
 ) -> ThreadView:
     thread = await run_in_threadpool(load_thread, scope, thread_id)
     mode = scope.mode
+    if output == "handout" and mode != "tutor":
+        raise HTTPException(422, "请在课程辅导智能体中生成图文讲义。")
     message = message.strip()
     uploads = files or []
     if uploads and mode == "study":
@@ -253,9 +266,14 @@ async def send_turn(
         prompt = message or "Use the recognized text from this turn as my English input. Continue the conversation, or give brief language feedback where helpful."
         sources = [replace(item, name=f"This turn · {item.kind} · {item.name}", text=item.text or NO_ENGLISH) for item in materials]
         sources.extend(replace(item, name=f"Earlier turn · {item.kind} · {item.name}", text=item.text or NO_ENGLISH) for item in prior)
-    if scope.agent:
+    handout = None
+    if output == "handout":
+        handout_prompt = message or "请围绕本轮上传的资料选一个核心主题，生成一份图文讲义。"
+        handout = await generate_handout(handout_prompt, history, sources)
+        answer = handout.conversation_summary()
+    elif scope.agent:
         role = dumps({"角色名": scope.agent.name, "背景与行为": scope.agent.role_prompt}, ensure_ascii=False)
         answer = await generate_reply(mode, prompt, history, sources, additional_instructions=f"当前用户的角色配置为以下 JSON 数据，按平台规则使用：\n{role}")
     else:
         answer = await generate_reply(mode, prompt, history, sources)
-    return await run_in_threadpool(save_exchange, scope, thread, Exchange(request_id, message, answer, materials))
+    return await run_in_threadpool(save_exchange, scope, thread, Exchange(request_id, message, answer, materials, handout))

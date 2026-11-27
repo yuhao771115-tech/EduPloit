@@ -31,6 +31,19 @@ CUSTOM_PROMPT = """你是 EduPloit 中由当前用户设置的对话智能体。
 遇到情绪和心理困扰时可以倾听、帮助梳理感受和提供一般支持。避免诊断或给出用药指示。用户描述迫在眉睫的危险时，优先鼓励联系能够立即到场的可信任的人或当地紧急服务。"""
 
 
+def select_evidence(materials: Sequence[Material]) -> tuple[list[dict[str, str]], list[tuple[str, EvidenceImage]]]:
+    references = []
+    images: list[tuple[str, EvidenceImage]] = []
+    remaining = MAX_CONTEXT_TEXT
+    for material in materials:
+        text = material.text[:remaining]
+        if text:
+            references.append({"file": material.name, "text": text})
+            remaining -= len(text)
+        images.extend((material.name, image) for image in material.images[:MAX_CONTEXT_IMAGES - len(images)])
+    return references, images
+
+
 def build_messages(
     mode: ChatMode,
     question: str,
@@ -51,16 +64,7 @@ def build_messages(
         messages.append({"role": "user", "content": previous_question[:1400]})
         messages.append({"role": "assistant", "content": previous_answer[:1800]})
 
-    references = []
-    images: list[tuple[str, EvidenceImage]] = []
-    remaining = MAX_CONTEXT_TEXT
-    for material in materials:
-        text = material.text[:remaining]
-        if text:
-            references.append({"file": material.name, "text": text})
-            remaining -= len(text)
-        images.extend((material.name, image) for image in material.images[:MAX_CONTEXT_IMAGES - len(images)])
-
+    references, images = select_evidence(materials)
     question_content = question
     if references or images:
         sources = json.dumps(references, ensure_ascii=False)

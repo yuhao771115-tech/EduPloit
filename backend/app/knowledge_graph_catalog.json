@@ -1,0 +1,642 @@
+{
+  "title": "数据结构知识图谱",
+  "subject": "数据结构",
+  "version": "2.0",
+  "sources": [
+    {
+      "id": "tree_notes",
+      "title": "专题资料 · 二叉树结构",
+      "excerpt": "二叉树的每个节点至多有两个孩子，左孩子与右孩子有明确区分。根节点是从整棵树进入时的起点。"
+    },
+    {
+      "id": "recursion_notes",
+      "title": "专题资料 · 递归调用与返回",
+      "excerpt": "先判断当前子树是否为空。空子树立即返回。一次非空调用返回后，控制流回到上一层，从调用位置之后继续执行。"
+    },
+    {
+      "id": "traversal_notes",
+      "title": "专题资料 · 深度优先遍历",
+      "excerpt": "三种遍历都先处理左子树、再处理右子树。前序在两棵子树之前记录根节点，中序在两棵之间记录，后序在两棵之后记录。"
+    },
+    {
+      "id": "worked_tree",
+      "title": "专题例题 · 同一棵树的三种遍历",
+      "excerpt": "A 的左、右孩子是 B 和 C，D 是 B 的右孩子。前序为 A、B、D、C，中序为 B、D、A、C，后序为 D、B、C、A。"
+    },
+    {
+      "id": "overview_notes",
+      "title": "课程资料 · 数据结构概览",
+      "excerpt": "数据结构描述数据之间的逻辑关系、存储方式及其操作。常见结构有线性表、栈、队列、树、图和散列表。"
+    },
+    {
+      "id": "bst_notes",
+      "title": "课程资料 · 二叉搜索树",
+      "excerpt": "在不含重复键的二叉搜索树中，对每个节点，左子树的键都小于当前键，右子树的键都大于当前键。查找沿一条路径进行，中序遍历按升序输出各键。"
+    },
+    {
+      "id": "linear_notes",
+      "title": "课程资料 · 线性表与存储",
+      "excerpt": "线性表是由有限个元素构成的线性序列。顺序表使用连续存储位置，链表通过链接表示元素次序。"
+    },
+    {
+      "id": "stack_queue_notes",
+      "title": "课程资料 · 栈与队列",
+      "excerpt": "栈是后进先出，常见操作是压栈和出栈。队列是先进先出，通常从队尾入队、从队头出队。"
+    },
+    {
+      "id": "circular_queue_notes",
+      "title": "课程资料 · 循环队列",
+      "excerpt": "用数组实现队列时，可以让队头和队尾下标在数组末尾折回到起点。若用相等下标表示空队列，可以预留一个位置来区分满队列。"
+    },
+    {
+      "id": "graph_notes",
+      "title": "课程资料 · 图",
+      "excerpt": "图由顶点与边组成，边可以有方向，也可以带权。邻接表记录每个顶点连接到的其他顶点。"
+    },
+    {
+      "id": "hash_notes",
+      "title": "课程资料 · 哈希表",
+      "excerpt": "哈希表用哈希函数将键映射到桶。多个键映射到同一桶时需要处理冲突。分布均匀且负载因子合适时，常见操作的期望时间为常数。"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "data_structures",
+      "name": "数据结构",
+      "aliases": [
+        "数据结构课程",
+        "数据结构的课"
+      ],
+      "summary": "沿着分支探索常见数据结构及其基本操作。",
+      "source_ids": [
+        "overview_notes"
+      ],
+      "details": {
+        "definition": "数据结构描述数据之间的关系、它们在计算机中如何存放，以及可以怎样访问和修改这些数据。",
+        "key_points": [
+          "线性表、栈和队列按顺序组织元素。",
+          "树适合表示层级，图适合表示更一般的连接关系。",
+          "哈希表适合按键快速查找。"
+        ],
+        "example": "撤销操作常用栈保存历史，任务排队常用队列，文件目录可以用树描述。"
+      }
+    },
+    {
+      "id": "binary_tree",
+      "name": "二叉树",
+      "aliases": [
+        "二叉树结构",
+        "左孩子",
+        "右孩子"
+      ],
+      "summary": "区分根节点、左子树和右子树，先确认左右位置，再沿遍历规则推演。",
+      "skill_key": "data-structures.binary-tree",
+      "source_ids": [
+        "tree_notes"
+      ],
+      "details": {
+        "definition": "每个节点最多有两个孩子，并明确区分左孩子和右孩子的树形结构。",
+        "key_points": [
+          "空树也是二叉树。",
+          "只有一个孩子时，也要说明它是左孩子还是右孩子。",
+          "二叉搜索树是在键值上增加了有序约束的二叉树。"
+        ],
+        "example": "根 A 的左孩子是 B、右孩子是 C，B 的右孩子是 D。这四个节点组成一棵二叉树。"
+      }
+    },
+    {
+      "id": "stack",
+      "name": "栈",
+      "aliases": [
+        "堆栈",
+        "栈结构",
+        "后进先出",
+        "lifo"
+      ],
+      "summary": "只在栈顶添加或移除元素，后放入的元素先取出。",
+      "source_ids": [
+        "stack_queue_notes"
+      ],
+      "details": {
+        "definition": "栈是一种只允许在一端插入和删除元素的线性结构，该端叫作栈顶。",
+        "key_points": [
+          "压栈把元素放到栈顶，出栈移除栈顶元素。",
+          "遵循后进先出（LIFO）。"
+        ],
+        "example": "先压入 A，再压入 B，两次出栈会依次得到 B、A。"
+      }
+    },
+    {
+      "id": "queue",
+      "name": "队列",
+      "aliases": [
+        "先进先出",
+        "fifo",
+        "普通队列"
+      ],
+      "summary": "通常从队尾插入、从队头移除，先到先服务。",
+      "source_ids": [
+        "stack_queue_notes"
+      ],
+      "details": {
+        "definition": "队列是按到达顺序处理元素的线性结构，通常在队尾入队、在队头出队。",
+        "key_points": [
+          "遵循先进先出（FIFO）。",
+          "队头是下一个被取出的元素。"
+        ],
+        "example": "A 先入队，B 后入队。连续出队两次会依次得到 A、B。"
+      }
+    },
+    {
+      "id": "linear_list",
+      "name": "线性表",
+      "aliases": [
+        "线性存储",
+        "线性序列"
+      ],
+      "summary": "把元素按一条线上的顺序组织，可用顺序表或链表实现。",
+      "source_ids": [
+        "linear_notes"
+      ],
+      "details": {
+        "definition": "线性表是由有限个同类元素组成的有序序列，这里的顺序指位置顺序。",
+        "key_points": [
+          "除第一个外，每个元素有一个直接前驱。",
+          "除最后一个外，每个元素有一个直接后继。"
+        ],
+        "example": "序列 [7, 2, 4] 是线性表，7 排在 2 前面，数值大小不影响它们的位置。"
+      }
+    },
+    {
+      "id": "graph_intro",
+      "name": "图",
+      "aliases": [
+        "图结构",
+        "有向图",
+        "无向图"
+      ],
+      "summary": "用顶点和边表达网状关系。",
+      "source_ids": [
+        "graph_notes"
+      ],
+      "details": {
+        "definition": "图由一组顶点和一组连接顶点的边组成。边可以有方向或权重。",
+        "key_points": [
+          "邻接表记录每个顶点连接到哪些顶点。",
+          "顶点之间可以用多条不同的路径连通。"
+        ],
+        "example": "把城市看作顶点，道路看作边，道路长度可以作为边的权重。"
+      }
+    },
+    {
+      "id": "hash_table",
+      "name": "哈希表",
+      "aliases": [
+        "散列表",
+        "哈希",
+        "散列"
+      ],
+      "summary": "通过哈希函数根据键找到存储桶。",
+      "source_ids": [
+        "hash_notes"
+      ],
+      "details": {
+        "definition": "哈希表通过哈希函数将键映射到桶，再在对应位置完成查找、插入或删除。",
+        "key_points": [
+          "不同键落到同一个桶时发生冲突。",
+          "可以用拉链法等策略处理冲突。",
+          "良好的散列分布和合适的负载因子能使查找的期望时间达到 O(1)。"
+        ],
+        "example": "键 7 和 12 若都用 key % 5 分桶，就会落到同一个桶，需要额外比较原始键。"
+      }
+    },
+    {
+      "id": "recursion",
+      "name": "递归调用与返回",
+      "aliases": [
+        "递归",
+        "调用栈",
+        "递归调用",
+        "空子树"
+      ],
+      "summary": "每一层处理一棵较小的子树。子调用结束后，从父调用中断的位置继续。",
+      "skill_key": "data-structures.recursion-call",
+      "source_ids": [
+        "recursion_notes"
+      ],
+      "details": {
+        "definition": "函数在处理同类的更小问题时调用自身。每次调用保留各自的参数和执行位置，完成后返回到调用者。",
+        "key_points": [
+          "递归要有能结束调用的基本情况。",
+          "返回后继续执行父调用剩下的语句。"
+        ],
+        "example": "遍历一个叶节点时，处理它的空孩子会立即返回，再进入叶节点当前层的下一条语句。"
+      }
+    },
+    {
+      "id": "bst",
+      "name": "二叉搜索树",
+      "aliases": [
+        "搜索二叉树",
+        "二叉查找树",
+        "二叉排序树",
+        "bst"
+      ],
+      "summary": "利用左小右大的递归性质缩小查找范围。",
+      "source_ids": [
+        "bst_notes",
+        "tree_notes"
+      ],
+      "details": {
+        "definition": "对不含重复键的二叉搜索树，每个节点左子树中所有键都小于该节点的键，右子树中所有键都大于该节点的键。",
+        "key_points": [
+          "比较目标键与当前键，小则往左，大则往右，相等即找到。",
+          "中序遍历得到升序序列。",
+          "查找耗时取决于树高；树退化成链时，最坏为 O(n)。"
+        ],
+        "example": "根节点为 8，左孩子为 3，右孩子为 10。查找 10 时先与 8 比较，再沿右边到达 10。"
+      }
+    },
+    {
+      "id": "traversals",
+      "name": "二叉树深度优先遍历",
+      "aliases": [
+        "遍历",
+        "二叉树遍历",
+        "深度优先遍历",
+        "三种遍历"
+      ],
+      "summary": "前序、中序、后序各自按固定规则访问每个节点，区别在于本层记录根节点的时机。",
+      "skill_key": "data-structures.tree-traversal",
+      "source_ids": [
+        "traversal_notes",
+        "worked_tree"
+      ],
+      "details": {
+        "definition": "从根开始递归访问子树，每个节点访问一次；遍历类型由本层在何时记录根决定。",
+        "key_points": [
+          "前序先记根。",
+          "中序在左子树返回后记根。",
+          "后序在左右子树均返回后记根。"
+        ],
+        "example": "A 的左、右孩子是 B、C，D 是 B 的右孩子。三种顺序依次为 A、B、D、C；B、D、A、C；D、B、C、A。"
+      }
+    },
+    {
+      "id": "circular_queue",
+      "name": "循环队列",
+      "aliases": [
+        "环形队列"
+      ],
+      "summary": "下标走到数组末尾后回到开头，复用空出的存储位置。",
+      "source_ids": [
+        "circular_queue_notes"
+      ],
+      "details": {
+        "definition": "循环队列用固定长度数组储存元素，把数组首尾视为相邻位置。",
+        "key_points": [
+          "长度为 n 时，下一个下标可以写成 (index + 1) % n。",
+          "可以通过记录元素数量或预留一个槽位区分空与满。"
+        ],
+        "example": "长度为 5 的数组中，如果队尾下标为 4，移动一步后它会回到 0。"
+      }
+    },
+    {
+      "id": "array",
+      "name": "顺序表",
+      "aliases": [
+        "数组",
+        "顺序存储",
+        "动态数组"
+      ],
+      "summary": "在连续位置存放元素，可以按下标直接定位。",
+      "source_ids": [
+        "linear_notes"
+      ],
+      "details": {
+        "definition": "顺序表用连续的存储位置保存线性表中的元素，通常基于一维数组实现。",
+        "key_points": [
+          "已知下标时可以在 O(1) 时间访问元素。",
+          "在中间插入或删除时，通常需要移动后续元素。"
+        ],
+        "example": "在 [A, B, C] 的开头插入 X 时，通常要把 A、B、C 依次向后移动。"
+      }
+    },
+    {
+      "id": "linked_list",
+      "name": "链表",
+      "aliases": [
+        "单链表",
+        "双链表",
+        "链式存储"
+      ],
+      "summary": "节点通过链接表示相邻元素，存储位置可以不连续。",
+      "source_ids": [
+        "linear_notes"
+      ],
+      "details": {
+        "definition": "链表把元素放在节点中，用链接指向相邻节点，从而表示线性顺序。",
+        "key_points": [
+          "单链表的每个节点链接到后继。",
+          "访问第 k 个节点一般需要沿链接逐个查找。"
+        ],
+        "example": "在 A → B → C 中，如果已知 B 的位置，改变 B 与新节点的链接就能把 X 插在 B 后面。"
+      }
+    },
+    {
+      "id": "preorder",
+      "name": "前序遍历",
+      "aliases": [
+        "前序",
+        "先序",
+        "preorder"
+      ],
+      "summary": "根 → 左 → 右。进入当前子树就记录根节点。示例顺序为 A、B、D、C。",
+      "skill_key": "data-structures.tree-preorder",
+      "source_ids": [
+        "traversal_notes",
+        "worked_tree"
+      ],
+      "details": {
+        "definition": "根 → 左 → 右",
+        "key_points": [
+          "进入当前子树后立即记录它的根。",
+          "遇到空子树时返回。"
+        ],
+        "example": "对专题例题中的 A、B、C、D 遍历，得到 A → B → D → C。"
+      }
+    },
+    {
+      "id": "inorder",
+      "name": "中序遍历",
+      "aliases": [
+        "中序",
+        "inorder"
+      ],
+      "summary": "左 → 根 → 右。左子树返回后记录根节点。示例顺序为 B、D、A、C。",
+      "skill_key": "data-structures.tree-inorder",
+      "source_ids": [
+        "traversal_notes",
+        "worked_tree"
+      ],
+      "details": {
+        "definition": "左 → 根 → 右",
+        "key_points": [
+          "左子树处理完毕后记录根，然后处理右子树。",
+          "遇到空子树时返回。"
+        ],
+        "example": "对专题例题中的 A、B、C、D 遍历，得到 B → D → A → C。"
+      }
+    },
+    {
+      "id": "postorder",
+      "name": "后序遍历",
+      "aliases": [
+        "后序",
+        "postorder"
+      ],
+      "summary": "左 → 右 → 根。左右子树都返回后记录根节点。示例顺序为 D、B、C、A。",
+      "skill_key": "data-structures.tree-postorder",
+      "source_ids": [
+        "traversal_notes",
+        "worked_tree"
+      ],
+      "details": {
+        "definition": "左 → 右 → 根",
+        "key_points": [
+          "左右子树都处理完后才记录当前根。",
+          "遇到空子树时返回。"
+        ],
+        "example": "对专题例题中的 A、B、C、D 遍历，得到 D → B → C → A。"
+      }
+    },
+    {
+      "id": "implementation",
+      "name": "遍历的递归实现",
+      "aliases": [
+        "实现遍历",
+        "实现二叉树遍历",
+        "遍历代码"
+      ],
+      "summary": "先处理空子树，再安排对左、右孩子的调用。将记录当前节点的语句放在两次调用之前、之间或之后。",
+      "skill_key": "data-structures.tree-traversal-code",
+      "source_ids": [
+        "recursion_notes",
+        "traversal_notes"
+      ],
+      "details": {
+        "definition": "用同一个函数处理任意子树，先检测空树，再递归处理左右孩子。",
+        "key_points": [
+          "记录语句放在两次递归调用之前时是前序。",
+          "放在两次调用之间时是中序。",
+          "放在两次调用之后时是后序。"
+        ],
+        "example": "中序可按「若为空则返回 → 中序访问左孩子 → 记录当前节点 → 中序访问右孩子」实现。"
+      }
+    }
+  ],
+  "relations": [
+    {
+      "source": "data_structures",
+      "target": "binary_tree",
+      "kind": "contains",
+      "reason": "二叉树用分支表示层级关系。",
+      "source_ids": [
+        "overview_notes"
+      ]
+    },
+    {
+      "source": "data_structures",
+      "target": "stack",
+      "kind": "contains",
+      "reason": "栈规定了线性元素的访问顺序。",
+      "source_ids": [
+        "overview_notes"
+      ]
+    },
+    {
+      "source": "data_structures",
+      "target": "queue",
+      "kind": "contains",
+      "reason": "队列用先进先出的规则组织元素。",
+      "source_ids": [
+        "overview_notes"
+      ]
+    },
+    {
+      "source": "data_structures",
+      "target": "linear_list",
+      "kind": "contains",
+      "reason": "线性表是组织顺序元素的基础结构。",
+      "source_ids": [
+        "overview_notes"
+      ]
+    },
+    {
+      "source": "data_structures",
+      "target": "graph_intro",
+      "kind": "contains",
+      "reason": "图表示元素之间的普遍连接关系。",
+      "source_ids": [
+        "overview_notes"
+      ]
+    },
+    {
+      "source": "data_structures",
+      "target": "hash_table",
+      "kind": "contains",
+      "reason": "哈希表按键组织和查找数据。",
+      "source_ids": [
+        "overview_notes"
+      ]
+    },
+    {
+      "source": "data_structures",
+      "target": "recursion",
+      "kind": "contains",
+      "reason": "递归是处理树与其他递归结构的常用方法。",
+      "source_ids": [
+        "overview_notes"
+      ]
+    },
+    {
+      "source": "binary_tree",
+      "target": "bst",
+      "kind": "contains",
+      "reason": "二叉搜索树是满足键值有序条件的二叉树。",
+      "source_ids": [
+        "bst_notes"
+      ]
+    },
+    {
+      "source": "binary_tree",
+      "target": "traversals",
+      "kind": "contains",
+      "reason": "深度优先遍历是二叉树的一类基本操作。",
+      "source_ids": [
+        "traversal_notes"
+      ]
+    },
+    {
+      "source": "traversals",
+      "target": "implementation",
+      "kind": "contains",
+      "reason": "递归实现把三种遍历规则写成具体步骤。",
+      "source_ids": [
+        "recursion_notes",
+        "traversal_notes"
+      ]
+    },
+    {
+      "source": "queue",
+      "target": "circular_queue",
+      "kind": "contains",
+      "reason": "循环队列是利用循环下标实现的队列。",
+      "source_ids": [
+        "circular_queue_notes"
+      ]
+    },
+    {
+      "source": "linear_list",
+      "target": "array",
+      "kind": "contains",
+      "reason": "顺序表是线性表的顺序存储实现。",
+      "source_ids": [
+        "linear_notes"
+      ]
+    },
+    {
+      "source": "linear_list",
+      "target": "linked_list",
+      "kind": "contains",
+      "reason": "链表是线性表的链式存储实现。",
+      "source_ids": [
+        "linear_notes"
+      ]
+    },
+    {
+      "source": "stack",
+      "target": "queue",
+      "kind": "compare",
+      "reason": "栈按后进先出取元素，队列按先进先出取元素。",
+      "source_ids": [
+        "stack_queue_notes"
+      ]
+    },
+    {
+      "source": "array",
+      "target": "linked_list",
+      "kind": "compare",
+      "reason": "顺序表可按下标读取，链表通常靠沿链接逐个查找。",
+      "source_ids": [
+        "linear_notes"
+      ]
+    },
+    {
+      "source": "binary_tree",
+      "target": "traversals",
+      "kind": "prerequisite",
+      "reason": "先认清根节点和左右子树，才能按顺序遍历。",
+      "source_ids": [
+        "tree_notes",
+        "traversal_notes"
+      ]
+    },
+    {
+      "source": "recursion",
+      "target": "implementation",
+      "kind": "prerequisite",
+      "reason": "实现时需要判断空子树何时返回，以及返回后继续执行的位置。",
+      "source_ids": [
+        "recursion_notes"
+      ]
+    },
+    {
+      "source": "traversals",
+      "target": "implementation",
+      "kind": "prerequisite",
+      "reason": "要先确定访问规则，才能把记录节点的语句放在正确位置。",
+      "source_ids": [
+        "traversal_notes"
+      ]
+    },
+    {
+      "source": "traversals",
+      "target": "preorder",
+      "kind": "contains",
+      "reason": "前序是在两次子树处理前记录根节点的一种深度优先遍历。",
+      "source_ids": [
+        "traversal_notes"
+      ]
+    },
+    {
+      "source": "traversals",
+      "target": "inorder",
+      "kind": "contains",
+      "reason": "中序是在两次子树处理之间记录根节点的一种深度优先遍历。",
+      "source_ids": [
+        "traversal_notes"
+      ]
+    },
+    {
+      "source": "traversals",
+      "target": "postorder",
+      "kind": "contains",
+      "reason": "后序是在两次子树处理后记录根节点的一种深度优先遍历。",
+      "source_ids": [
+        "traversal_notes"
+      ]
+    },
+    {
+      "source": "inorder",
+      "target": "postorder",
+      "kind": "compare",
+      "reason": "中序在左子树返回后记录根，后序要等右子树也返回后才记录根。",
+      "source_ids": [
+        "traversal_notes",
+        "worked_tree"
+      ]
+    }
+  ],
+  "root_id": "data_structures"
+}

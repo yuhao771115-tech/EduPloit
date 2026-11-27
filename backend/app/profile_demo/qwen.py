@@ -5,8 +5,10 @@ from time import monotonic
 from typing import TypeVar
 from uuid import uuid4
 
+import httpx
 from fastapi import HTTPException
-from openai import APIStatusError, APITimeoutError, AsyncOpenAI, OpenAIError
+from openai import APIStatusError, APITimeoutError, AsyncOpenAI, AsyncStream, OpenAIError
+from openai.types.chat import ChatCompletionChunk
 from pydantic import BaseModel, ValidationError
 
 from app.profile_demo.models import (
@@ -164,6 +166,22 @@ def summarize_validation_errors(error: ValidationError) -> str:
     return ", ".join(issues)
 
 
+async def collect_json_stream(stream: AsyncStream[ChatCompletionChunk]) -> tuple[str, str | None]:
+    parts = []
+    finish_reason = None
+    async with stream:
+        async for chunk in stream:
+            if not chunk.choices:
+                continue
+            choice = chunk.choices[0]
+            if choice.delta.content:
+                parts.append(choice.delta.content)
+            if choice.finish_reason is not None:
+                finish_reason = choice.finish_reason
+                break
+    return "".join(parts), finish_reason
+
+
 async def request_json(
     system_prompt: str,
     data: dict,
@@ -171,6 +189,7 @@ async def request_json(
     max_tokens: int,
     *,
     timeout_seconds: float = 25,
+    stream: bool = False,
 ) -> Result:
     settings = get_settings()
     if not settings.dashscope_api_key or not settings.dashscope_api_key.get_secret_value().strip():
@@ -188,23 +207,27 @@ async def request_json(
             max_retries=0,
         ) as client:
             for attempt in range(1, 3):
-                response = await client.chat.completions.create(
-                    model=settings.dashscope_chat_model,
-                    messages=[
+                params = {
+                    "model": settings.dashscope_chat_model,
+                    "messages": [
                         {"role": "system", "content": f"{system_prompt}\n格式定义：\n{schema}{correction}"},
                         {"role": "user", "content": payload},
                     ],
-                    response_format={"type": "json_object"},
-                    extra_body={"enable_thinking": False},
-                    max_tokens=max_tokens,
-                )
-                choice = response.choices[0] if response.choices else None
-                finish_reason = choice.finish_reason if choice else None
+                    "response_format": {"type": "json_object"},
+                    "extra_body": {"enable_thinking": False},
+                    "max_tokens": max_tokens,
+                }
+                if stream:
+                    content, finish_reason = await collect_json_stream(await client.chat.completions.create(**params, stream=True))
+                else:
+                    response = await client.chat.completions.create(**params)
+                    choice = response.choices[0] if response.choices else None
+                    content = choice.message.content if choice else None
+                    finish_reason = choice.finish_reason if choice else None
                 if finish_reason == "length":
                     issues = "输出超过长度上限"
                     max_tokens *= 2
                 else:
-                    content = choice.message.content if choice else None
                     try:
                         return output.model_validate_json(content or "")
                     except ValidationError as error:
@@ -214,11 +237,11 @@ async def request_json(
                     output.__name__, attempt, finish_reason, issues,
                 )
                 correction = f"\n上一次输出未通过校验：{issues}。请根据原始回答按格式重新生成完整、简洁的 JSON 对象。"
-    except APITimeoutError as error:
+    except (APITimeoutError, httpx.TimeoutException) as error:
         logger.warning(
             "Qwen %s timed out: model=%s elapsed=%.1fs timeout=%ss transport=%s",
             output.__name__, settings.dashscope_chat_model, monotonic() - started,
-            timeout_seconds, type(error.__cause__).__name__,
+            timeout_seconds, type(error.__cause__ or error).__name__,
         )
         raise HTTPException(504, "Qwen 响应超时。你可以重试这一轮。") from error
     except APIStatusError as error:

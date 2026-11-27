@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { DemoApiError, demoRequest } from "./demoApi";
 
-type Scope = "study" | "tutor" | "english" | "custom" | "presentation" | "presentation_revision" | "image" | "video";
+type Scope = "study" | "tutor" | "english" | "custom" | "presentation" | "presentation_revision" | "image" | "video" | "knowledge_graph";
 
 export function PromptInput({ label, placeholder, rows, maxLength, value, disabled, scope, context = "", onChange, onSessionExpired }: {
   label: string;
