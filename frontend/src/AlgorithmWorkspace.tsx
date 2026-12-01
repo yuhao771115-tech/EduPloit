@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import Markdown from "react-markdown";
 import { Link, useSearchParams } from "react-router";
 import { DemoApiError, demoRequest } from "./demoApi";
+import { HistoryDeleteButton, useHistoryDeletion } from "./HistoryDelete";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import "./algorithmWorkspace.css";
 
@@ -200,7 +201,7 @@ function ProblemBank({ language, onSessionExpired }: { language: Language; onSes
   </>;
 }
 
-function Diagnostic({ data, language, drafts, saveDraft, onDone, onError, round }: {
+function Diagnostic({ data, language, drafts, saveDraft, onDone, onError, round, onBusyChange, disabled }: {
   data: Workspace["diagnostic"];
   language: Language;
   drafts: Drafts;
@@ -208,6 +209,8 @@ function Diagnostic({ data, language, drafts, saveDraft, onDone, onError, round 
   onDone: (data: Workspace) => void;
   onError: (reason: unknown) => string;
   round?: number;
+  onBusyChange: (busy: boolean) => void;
+  disabled: boolean;
 }) {
   const [choices, setChoices] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState(false);
@@ -216,8 +219,9 @@ function Diagnostic({ data, language, drafts, saveDraft, onDone, onError, round 
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy || Object.keys(choices).length !== data.choices.length) return;
+    if (busy || disabled || Object.keys(choices).length !== data.choices.length) return;
     setBusy(true);
+    onBusyChange(true);
     setError("");
     try {
       const code = Object.fromEntries(data.coding.map((problem) => [problem.id, drafts[draftPrefix + problem.id] ?? problem.starter]));
@@ -227,6 +231,7 @@ function Diagnostic({ data, language, drafts, saveDraft, onDone, onError, round 
       setError(onError(reason));
     } finally {
       setBusy(false);
+      onBusyChange(false);
     }
   }
 
@@ -234,7 +239,7 @@ function Diagnostic({ data, language, drafts, saveDraft, onDone, onError, round 
     <section className="card algorithm-card" aria-labelledby="algorithm-choices">
       <h2 id="algorithm-choices">算法知识选择题</h2>
       <div className="algorithm-choices">
-        {data.choices.map((choice, index) => <fieldset key={choice.id} disabled={busy}>
+        {data.choices.map((choice, index) => <fieldset key={choice.id} disabled={busy || disabled}>
           <legend>{index + 1}. {choice.prompt}</legend>
           {choice.options.map((option, optionIndex) => <label key={option}>
             <input type="radio" name={choice.id} checked={choices[choice.id] === optionIndex}
@@ -259,7 +264,7 @@ function Diagnostic({ data, language, drafts, saveDraft, onDone, onError, round 
     <div className="algorithm-diagnostic-actions">
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions">
-        <button className="primary" type="submit" disabled={busy || Object.keys(choices).length !== data.choices.length}>
+        <button className="primary" type="submit" disabled={busy || disabled || Object.keys(choices).length !== data.choices.length}>
           {busy ? "正在评估…" : round ? "提交评估并生成下一轮题单" : "提交测评并生成练习计划"}
         </button>
         <span className="profile-muted">{Object.keys(choices).length} / {data.choices.length} 道选择题已作答</span>
@@ -409,14 +414,16 @@ function ProblemEditor({ problem, code, saveCode, busy, setBusy, updateProgress,
   </section>;
 }
 
-function Tutor({ problemId, language, code, history, pending, updateChat, onError }: {
+function Tutor({ problemId, language, code, history, pending, updateChat, clearChat, onError, disabled }: {
   problemId: string;
   language: Language;
   code: string;
   history: Exchange[];
   pending: string;
   updateChat: (pending: string, turn?: Exchange) => void;
+  clearChat: () => void;
   onError: (reason: unknown) => string;
+  disabled: boolean;
 }) {
   const [question, setQuestion] = useState("");
   const [error, setError] = useState("");
@@ -428,7 +435,7 @@ function Tutor({ problemId, language, code, history, pending, updateChat, onErro
 
   async function send(text = question) {
     const submitted = text.trim();
-    if (!submitted || pending) return;
+    if (!submitted || pending || disabled) return;
     setError("");
     updateChat(submitted);
     try {
@@ -447,6 +454,9 @@ function Tutor({ problemId, language, code, history, pending, updateChat, onErro
   return <aside className="card algorithm-card algorithm-tutor" aria-labelledby="algorithm-tutor-title">
     <h2 id="algorithm-tutor-title">算法教练</h2>
     <p>发送消息时，教练会读取编辑器中当前的代码。</p>
+    {history.length > 0 && <HistoryDeleteButton title="当前题目的辅导对话" label="清除辅导对话"
+      disabled={!!pending || disabled} confirmation="清除当前题目的辅导对话？"
+      onDelete={() => { clearChat(); setError(""); }} />}
     <div ref={transcript} className="algorithm-turns" role="log" aria-label="算法辅导对话"
       tabIndex={history.length || pending ? 0 : undefined}>
       {history.map((turn, index) => <div className="algorithm-turn" key={index}>
@@ -457,15 +467,15 @@ function Tutor({ problemId, language, code, history, pending, updateChat, onErro
     </div>
     {error && <p className="error" role="alert">{error}</p>}
     <div className="algorithm-suggestions">
-      <button className="secondary" type="button" disabled={!!pending} onClick={() => setQuestion("这道题可以从什么思路入手？请先给我提示。")}>解题思路</button>
-      <button className="secondary" type="button" disabled={!!pending} onClick={() => setQuestion("请分析我当前的代码，指出可能的错误和边界情况。")}>分析错因</button>
+      <button className="secondary" type="button" disabled={!!pending || disabled} onClick={() => setQuestion("这道题可以从什么思路入手？请先给我提示。")}>解题思路</button>
+      <button className="secondary" type="button" disabled={!!pending || disabled} onClick={() => setQuestion("请分析我当前的代码，指出可能的错误和边界情况。")}>分析错因</button>
     </div>
     <form onSubmit={(event) => { event.preventDefault(); void send(); }}>
       <label className="input-group">向教练提问
-        <textarea rows={3} value={question} maxLength={1400} disabled={!!pending}
+        <textarea rows={3} value={question} maxLength={1400} disabled={!!pending || disabled}
           onChange={(event) => setQuestion(event.target.value)} />
       </label>
-      <button className="primary" type="submit" disabled={!!pending || !question.trim()}>发送</button>
+      <button className="primary" type="submit" disabled={!!pending || disabled || !question.trim()}>发送</button>
     </form>
   </aside>;
 }
@@ -504,8 +514,10 @@ function LanguageWorkspace({ language, username, onSessionExpired }: AccountProp
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [startingAssessment, setStartingAssessment] = useState(false);
   const [assessmentError, setAssessmentError] = useState("");
+  const [assessing, setAssessing] = useState(false);
   const [submitting, setSubmitting] = useState<Record<string, boolean>>({});
   const [chats, setChats] = useState<Record<string, { pending: string; history: Exchange[] }>>({});
+  const deletion = useHistoryDeletion(onSessionExpired);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -522,6 +534,7 @@ function LanguageWorkspace({ language, username, onSessionExpired }: AccountProp
   }, [draftKey, drafts]);
 
   function saveDraft(id: string, code: string) {
+    if (deletion.deleting) return;
     setDrafts((current) => ({ ...current, [id]: code }));
   }
 
@@ -542,7 +555,7 @@ function LanguageWorkspace({ language, username, onSessionExpired }: AccountProp
   }
 
   async function startAssessment() {
-    if (startingAssessment) return;
+    if (startingAssessment || deletion.deleting) return;
     setStartingAssessment(true);
     setAssessmentError("");
     try {
@@ -554,29 +567,51 @@ function LanguageWorkspace({ language, username, onSessionExpired }: AccountProp
     }
   }
 
+  function clearHistory() {
+    void deletion.remove(algorithmUrl(language, "/history"), () => {
+      setDrafts({});
+      setChats({});
+      setSubmitting({});
+      setSelected(null);
+      setError("");
+      setAssessmentError("");
+      setData(null);
+      setLoadAttempt((value) => value + 1);
+    });
+  }
+
   const problem = data?.problems.find((item) => item.id === selected) ?? data?.problems[0];
   const code = problem ? drafts[problem.id] ?? problem.starter : "";
   const completed = data?.problems.filter((item) => item.completed).length ?? 0;
 
   return <>
+    {data && (data.assessment || Object.keys(drafts).length > 0) && <div className="actions">
+      <HistoryDeleteButton title={languageName[language]} label="清除练习记录"
+        confirmation={`清除 ${languageName[language]} 的测评、练习进度、代码草稿和辅导对话？`}
+        disabled={deletion.deleting || assessing || startingAssessment || Object.values(submitting).some(Boolean)
+          || Object.values(chats).some((chat) => !!chat.pending)}
+        onDelete={clearHistory} />
+      {deletion.error && <p className="error" role="alert">{deletion.error}</p>}
+    </div>}
     {data && !data.assessment && <p className="algorithm-assessment-intro">完成 7 道选择题和 3 道代码补全题，查看 {languageName[language]} 算法掌握画像和分阶段练习计划。</p>}
     {!data && (error ? <div><p className="error" role="alert">{error}</p>
       <button className="secondary" type="button" onClick={() => { setError(""); setLoadAttempt((value) => value + 1); }}>重新加载</button>
     </div> : <p role="status">正在加载练习…</p>)}
     {data && !data.assessment && <Diagnostic data={data.diagnostic} language={language} drafts={drafts} saveDraft={saveDraft}
-      onDone={applyAssessment} onError={actionError} />}
+      onDone={applyAssessment} onError={actionError} onBusyChange={setAssessing} disabled={deletion.deleting} />}
     {data?.reassessment && <>
       <div className="algorithm-reassessment-heading">
         <h2>第 {data.reassessment.round} 轮能力评估</h2>
         <p>完成 {data.reassessment.diagnostic.choices.length} 道选择题和 {data.reassessment.diagnostic.coding.length} 道实操题，更新画像并获得下一轮题单。</p>
       </div>
       <Diagnostic key={data.reassessment.round} data={data.reassessment.diagnostic} round={data.reassessment.round}
-        language={language} drafts={drafts} saveDraft={saveDraft} onDone={applyAssessment} onError={actionError} />
+        language={language} drafts={drafts} saveDraft={saveDraft} onDone={applyAssessment} onError={actionError}
+        onBusyChange={setAssessing} disabled={deletion.deleting} />
     </>}
     {data?.assessment && !data.reassessment && <div className="algorithm-learning-overview">
       <AssessmentPanel assessment={data.assessment} diagnostic={data.diagnostic} />
       <LearningPlanPanel stages={data.learning_plan} problems={data.problems} onOpen={openPractice}
-        round={data.round} canAssess={data.can_reassess} starting={startingAssessment}
+        round={data.round} canAssess={data.can_reassess && !deletion.deleting} starting={startingAssessment}
         error={assessmentError} onAssess={() => void startAssessment()} />
     </div>}
     {data?.assessment && !data.reassessment && problem && <>
@@ -594,13 +629,15 @@ function LanguageWorkspace({ language, username, onSessionExpired }: AccountProp
         </nav>
         <div className="algorithm-active">
           <ProblemEditor key={`editor-${problem.id}`} problem={problem} code={code} saveCode={(value) => saveDraft(problem.id, value)}
-            onError={actionError} busy={!!submitting[problem.id]} setBusy={(busy) => setSubmitting((current) => ({ ...current, [problem.id]: busy }))}
+            onError={actionError} busy={deletion.deleting || !!submitting[problem.id]}
+            setBusy={(busy) => setSubmitting((current) => ({ ...current, [problem.id]: busy }))}
             updateProgress={(progress) => setData((current) => {
               if (!current) return current;
               const problems = current.problems.map((item) => item.id === problem.id ? { ...item, ...progress } : item);
               return { ...current, problems, can_reassess: problems.length > 0 && problems.every((item) => item.completed) };
             })} />
           <Tutor key={`tutor-${problem.id}`} problemId={problem.id} language={language} code={code} history={chats[problem.id]?.history ?? []}
+            disabled={deletion.deleting} clearChat={() => setChats(({ [problem.id]: _deleted, ...remaining }) => remaining)}
             pending={chats[problem.id]?.pending ?? ""} onError={actionError} updateChat={(pending, turn) => setChats((current) => {
               const history = current[problem.id]?.history ?? [];
               return { ...current, [problem.id]: { pending, history: turn ? [...history, turn] : history } };

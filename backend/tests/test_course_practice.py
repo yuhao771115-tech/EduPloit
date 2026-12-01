@@ -117,6 +117,13 @@ class PracticeApiTests(TestCase):
         repeated = self.client.post(next_path + "/submit", json={"request_id": str(uuid4()),
                                                                   "answers": next_answers}).raise_for_status().json()
         self.assertTrue(all(not item["independent"] for item in repeated["result"]["items"]))
+        self.assertEqual(stranger.delete(path).status_code, 404)
+        self.assertEqual(self.client.delete(path).status_code, 204)
+        self.assertEqual(self.client.get(path).status_code, 404)
+        self.assertEqual(self.client.post(self.sets, json=data).status_code, 404)
+        self.assertEqual([item["id"] for item in self.client.get(self.sets).json()], [next_set["id"]])
+        self.assertEqual(self.client.get(self.base + "/me").json()["interview"]["profile"]["knowledge_base"],
+                         snapshot["knowledge_base"])
 
     def test_course_flow_publishes_practice_and_completes_on_submission(self) -> None:
         route = self.base + "/chat/study/threads"
@@ -142,6 +149,11 @@ class PracticeApiTests(TestCase):
         self.assertEqual(posted["result"]["score"], 1)
         self.assertFalse(any(item["independent"] for item in posted["result"]["items"]))
         self.assertTrue(self.client.get(bundle).json()["cards"][0]["completed"])
+        self.assertEqual(self.client.delete(path).status_code, 204)
+        self.assertEqual(self.client.get(self.sets).json(), [])
+        self.assertEqual(self.client.get(path).json(), posted)
+        self.assertEqual(self.client.delete(f"{route}/{thread_id}").status_code, 204)
+        self.assertEqual(self.client.get(route).json(), [])
         with self.engine.connect() as connection:
             self.assertTrue(connection.scalar(text("SELECT resource_id IS NOT NULL FROM learning_attempts")))
 

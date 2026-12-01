@@ -75,3 +75,8 @@ class DiagramAgentTests(TestCase):
         self.assertEqual(stranger.get(API + "/documents").json(), [])
         self.assertEqual(stranger.get(url).status_code, 404)
         self.assertEqual(stranger.put(url, json=data).status_code, 404)
+        self.assertEqual(stranger.delete(url).status_code, 404)
+        self.assertEqual(self.client.delete(url).status_code, 204)
+        self.assertEqual(self.client.get(API + "/documents").json(), [])
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.put(url, json={**data, "revision": 2}).status_code, 404)

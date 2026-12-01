@@ -26,6 +26,7 @@ from app.plan_checklist import router as plan_checklist_router
 from app.presentation_agent.router import router as presentation_router
 from app.profile_demo.router import router as profile_demo_router
 from app.prompt_refinement import router as prompt_refinement_router
+from app.resource_recommendations import router as resource_recommendations_router
 from app.settings import get_settings
 
 
@@ -55,6 +56,7 @@ app.include_router(diagram_router)
 app.include_router(knowledge_graph_router)
 app.include_router(plan_checklist_router)
 app.include_router(prompt_refinement_router)
+app.include_router(resource_recommendations_router)
 redis_client = Redis.from_url(
     get_settings().redis_url,
     socket_connect_timeout=2,

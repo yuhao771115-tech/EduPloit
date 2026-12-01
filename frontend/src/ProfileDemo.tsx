@@ -17,6 +17,7 @@ import { PlanNotifications } from "./PlanNotifications";
 import { PlanPage } from "./PlanPage";
 import { planPath } from "./planChecklist";
 import { PresentationAgent } from "./PresentationAgent";
+import { recommendationPath, ResourceRecommendationsPage } from "./ResourceRecommendationsPage";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import "./planChecklist.css";
 
@@ -26,6 +27,7 @@ const KnowledgeGraphWorkspace = lazy(() => import("./KnowledgeGraphWorkspace").t
 const sections = [
   { path: "/profile", label: "个人信息", mark: "◉" },
   { path: "/learning", label: "课程学习", mark: "▤" },
+  { path: recommendationPath, label: "个性化资源推送", mark: "✦" },
   { path: planPath, label: "计划清单", mark: "▦" },
   { path: "/agents", label: "智能体工具", mark: "◇" },
 ];
@@ -199,6 +201,7 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
       <div className="workspace-content">
       {error && !isOnboarding && !showingProfile && <p className="workspace-error error" role="alert">{error}</p>}
       {pathname === "/learning" && <ChatWorkspace key="study" mode="study" onSessionExpired={onSessionExpired} />}
+      {pathname === recommendationPath && <ResourceRecommendationsPage onSessionExpired={onSessionExpired} />}
       {pathname === planPath && <PlanPage taskRevision={planRevision} onSessionExpired={onSessionExpired}
         onTasksChanged={() => setPlanRevision((value) => value + 1)} />}
       {pathname === tutorPath && <ChatWorkspace key="tutor" mode="tutor" onSessionExpired={onSessionExpired} />}

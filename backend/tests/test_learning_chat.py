@@ -303,6 +303,13 @@ class LearningChatTests(TestCase):
         self.assertEqual(stranger.get(f"{agents_url}/{first['id']}").status_code, 404)
         self.assertEqual(stranger.put(f"{agents_url}/{first['id']}", json={"name": "他人角色", "role_prompt": "他人提示词"}).status_code, 404)
         self.assertEqual(stranger.get(entry_url, params=first_scope).status_code, 404)
+        self.assertEqual(stranger.delete(entry_url, params=first_scope).status_code, 404)
+        self.assertEqual(self.client.delete(entry_url, params=second_scope).status_code, 404)
+        self.assertEqual(self.client.delete(entry_url, params=first_scope).status_code, 204)
+        self.assertEqual(self.client.get(threads_url, params=first_scope).json(), [])
+        self.assertEqual(self.client.get(entry_url, params=first_scope).status_code, 404)
+        self.assertEqual(self.client.post(entry_url + "/turns", params=first_scope, data=payload).status_code, 404)
+        self.assertEqual(self.client.get(f"{agents_url}/{first['id']}").status_code, 200)
 
     def test_custom_agent_slots_are_limited_and_edits_keep_creation_order(self) -> None:
         url = self.base + "/custom-agents"

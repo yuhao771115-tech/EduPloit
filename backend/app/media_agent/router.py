@@ -36,6 +36,11 @@ def get_job(job_id: UUID, account: SignedInAccount) -> MediaJobView:
     return store.get_job(account.id, job_id)
 
 
+@router.delete("/jobs/{job_id}", status_code=204)
+def delete_job(job_id: UUID, kind: MediaKind, account: SignedInAccount) -> None:
+    store.delete_job(account.id, job_id, kind)
+
+
 @router.get("/jobs/{job_id}/file")
 def get_file(job_id: UUID, account: SignedInAccount, download: bool = False) -> FileResponse:
     job = store.get_job(account.id, job_id)

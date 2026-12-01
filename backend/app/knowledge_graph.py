@@ -359,3 +359,13 @@ def read_view(view_id: UUID, account: SignedIn) -> SavedView:
     if row is None:
         raise HTTPException(404, "未找到这份知识图谱。")
     return saved(row)
+
+
+@router.delete("/views/{view_id}", status_code=204)
+def delete_view(view_id: UUID, account: SignedIn) -> None:
+    with database.get_engine().begin() as connection:
+        deleted = connection.scalar(text("""
+            DELETE FROM knowledge_graph_views WHERE id = :id AND user_id = :user_id RETURNING id
+        """), {"id": view_id, "user_id": account.id})
+        if deleted is None:
+            raise HTTPException(404, "未找到这份知识图谱。")

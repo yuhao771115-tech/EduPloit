@@ -257,6 +257,16 @@ def get_document(document_id: UUID, account: SignedIn) -> DocumentView:
     return DocumentView.model_validate(row)
 
 
+@router.delete("/documents/{document_id}", status_code=204)
+def delete_document(document_id: UUID, account: SignedIn) -> None:
+    with database.get_engine().begin() as connection:
+        deleted = connection.scalar(text("""
+            DELETE FROM diagram_documents WHERE id = :id AND user_id = :user_id RETURNING id
+        """), {"id": document_id, "user_id": account.id})
+        if deleted is None:
+            raise HTTPException(404, "未找到这份图。")
+
+
 @router.put("/documents/{document_id}")
 def save_document(document_id: UUID, data: DocumentInput, account: SignedIn) -> DocumentView:
     if data.code.split(maxsplit=1)[0] != HEADERS[data.graph.kind]:

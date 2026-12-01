@@ -175,6 +175,7 @@ def read_attempts(connection: Connection, user_id: UUID) -> dict[str, dict]:
         SELECT answer_payload, first_passed_at IS NOT NULL AS completed
         FROM learning_attempts
         WHERE user_id = :user_id AND task_id IS NULL AND rubric_version = :version
+            AND NOT (answer_payload ? 'history_deleted')
     """), {"user_id": user_id, "version": VERSION})
     return {row.answer_payload["key"]: {**row.answer_payload, "completed": row.completed} for row in rows}
 
@@ -288,6 +289,27 @@ def submit_assessment(data: AssessmentInput, account: SignedInAccount, language:
     return workspace(account, language)
 
 
+@router.delete("/history", status_code=204)
+def delete_history(account: SignedInAccount, language: Language = "python") -> None:
+    assessment = assessment_key(language)
+    with database.get_engine().begin() as connection:
+        lock_round(connection, account.id)
+        attempts = read_attempts(connection, account.id)
+        records = [
+            record_id(key) for key in attempts
+            if key == assessment or key.startswith(f"{assessment}:")
+            or (key.startswith("cpp:") if language == "cpp" else ":" not in key)
+        ]
+        if records:
+            connection.execute(text("""
+                UPDATE learning_attempts
+                SET answer_payload = jsonb_build_object('key', answer_payload ->> 'key', 'history_deleted', true),
+                    score = NULL, maximum_score = NULL, first_passed_at = NULL
+                WHERE user_id = :owner AND task_id IS NULL AND rubric_version = :version
+                    AND request_id = ANY(:records)
+            """), {"owner": account.id, "version": VERSION, "records": records})
+
+
 @router.post("/reassessment")
 def start_reassessment(account: SignedInAccount, language: Language = "python") -> dict:
     with database.get_engine().begin() as connection:
@@ -346,14 +368,15 @@ def question_bank(account: SignedInAccount, language: Language = "python") -> li
     ]
 
 
-def practice_problem(problem_id: str, language: Language, user_id: UUID) -> tuple[Problem, dict, dict]:
-    attempts = load_attempts(user_id)
+def practice_problem(problem_id: str, language: Language, user_id: UUID,
+                     *, connection: Connection | None = None) -> tuple[Problem, dict, dict]:
+    attempts = read_attempts(connection, user_id) if connection is not None else load_attempts(user_id)
     _, entry, _ = current_round(attempts, language)
     if not entry:
         raise HTTPException(409, "请先完成算法基础测评。")
     if not any(item["id"] == problem_id for item in entry["plan"]):
         raise HTTPException(404, "这道题不在当前练习题单中。")
-    _, bank = read_bank("training", language, problem_id=problem_id)
+    _, bank = read_bank("training", language, problem_id=problem_id, connection=connection)
     if problem_id not in bank:
         raise HTTPException(404, "这道题已从题库中下架。")
     return bank[problem_id], entry["assessment"], attempts.get(practice_key(language, problem_id), {})
@@ -371,8 +394,9 @@ def save_result(connection: Connection, user_id: UUID, key: str, code: str, resu
             CASE WHEN :accepted THEN now() END
         ) ON CONFLICT (user_id, request_id) WHERE task_id IS NULL DO UPDATE SET
             answer_payload = EXCLUDED.answer_payload || jsonb_build_object(
-                'failed_submissions', COALESCE((learning_attempts.answer_payload ->> 'failed_submissions')::integer,
-                    CASE WHEN learning_attempts.answer_payload -> 'result' ->> 'status' = 'accepted' THEN 0 ELSE 1 END)
+                'failed_submissions', CASE WHEN learning_attempts.answer_payload ? 'history_deleted' THEN 0
+                    ELSE COALESCE((learning_attempts.answer_payload ->> 'failed_submissions')::integer,
+                        CASE WHEN learning_attempts.answer_payload -> 'result' ->> 'status' = 'accepted' THEN 0 ELSE 1 END) END
                     + CASE WHEN :accepted THEN 0 ELSE 1 END
             ),
             score = EXCLUDED.score, maximum_score = EXCLUDED.maximum_score, evaluated_at = EXCLUDED.evaluated_at,
@@ -411,12 +435,12 @@ def record_assistance(user_id: UUID, problem_id: str) -> None:
 
 @router.post("/problems/{problem_id}/submissions")
 def submit(problem_id: str, data: Submission, account: SignedInAccount, language: Language = "python") -> dict:
-    problem, _, _ = practice_problem(problem_id, language, account.id)
-    if not data.code.strip():
-        raise HTTPException(422, "请先在编辑器中输入代码。")
-    result = grade(problem, data.code)
     with database.get_engine().begin() as connection:
         lock_round(connection, account.id)
+        problem, _, _ = practice_problem(problem_id, language, account.id, connection=connection)
+        if not data.code.strip():
+            raise HTTPException(422, "请先在编辑器中输入代码。")
+        result = grade(problem, data.code)
         counted = data.assess and record_practice_evidence(connection, account.id, problem_id, problem, result)
         completed = save_result(connection, account.id, practice_key(language, problem_id), data.code, result)
         if counted:

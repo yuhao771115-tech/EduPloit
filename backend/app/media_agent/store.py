@@ -10,7 +10,7 @@ from app.media_agent.models import GenerateMedia, MediaJob, MediaKind, MediaStat
 def list_jobs(user_id: UUID, kind: MediaKind) -> list[MediaJob]:
     with database.get_engine().connect() as connection:
         rows = connection.execute(text("""
-            SELECT * FROM media_generation_jobs WHERE user_id = :user_id AND kind = :kind
+            SELECT * FROM media_generation_jobs WHERE user_id = :user_id AND kind = :kind AND history_deleted_at IS NULL
             ORDER BY created_at DESC, id DESC LIMIT 50
         """), {"user_id": user_id, "kind": kind}).mappings()
         return [MediaJob.model_validate(row) for row in rows]
@@ -19,7 +19,7 @@ def list_jobs(user_id: UUID, kind: MediaKind) -> list[MediaJob]:
 def get_job(user_id: UUID, job_id: UUID) -> MediaJob:
     with database.get_engine().connect() as connection:
         row = connection.execute(text("""
-            SELECT * FROM media_generation_jobs WHERE user_id = :user_id AND id = :id
+            SELECT * FROM media_generation_jobs WHERE user_id = :user_id AND id = :id AND history_deleted_at IS NULL
         """), {"user_id": user_id, "id": job_id}).mappings().one_or_none()
     if row is None:
         raise HTTPException(404, "未找到这条生成任务。")
@@ -40,9 +40,21 @@ def reserve(user_id: UUID, request: GenerateMedia) -> tuple[MediaJob, bool]:
             SELECT * FROM media_generation_jobs WHERE user_id = :user_id AND request_id = :request_id
         """), params).mappings().one()
     job = MediaJob.model_validate(row)
+    if job.history_deleted_at is not None:
+        raise HTTPException(404, "这条生成记录已删除。")
     if (job.kind, job.prompt, job.ratio, job.duration) != (request.kind, request.prompt, request.ratio, request.duration):
         raise HTTPException(409, "请求编号已用于另一项生成任务。")
     return job, False
+
+
+def delete_job(user_id: UUID, job_id: UUID, kind: MediaKind) -> None:
+    with database.get_engine().begin() as connection:
+        deleted = connection.scalar(text("""
+            UPDATE media_generation_jobs SET history_deleted_at = now()
+            WHERE id = :id AND user_id = :user_id AND kind = :kind AND history_deleted_at IS NULL RETURNING id
+        """), {"id": job_id, "user_id": user_id, "kind": kind})
+        if deleted is None:
+            raise HTTPException(404, "未找到这条生成任务。")
 
 
 def finish_submission(job_id: UUID, *, provider_id: str | None = None, error: str | None = None) -> MediaJob:

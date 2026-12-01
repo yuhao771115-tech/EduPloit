@@ -6,6 +6,7 @@ import { CourseResources } from "./CourseResources";
 import type { CourseBundleReference } from "./CourseResources";
 import { assistantName, DemoApiError, demoRequest } from "./demoApi";
 import { EnglishAudioRecorder } from "./EnglishAudioRecorder";
+import { HistoryDeleteButton, useHistoryDeletion } from "./HistoryDelete";
 import { ProfileSuggestion } from "./ProfileSuggestion";
 import type { Suggestion } from "./ProfileSuggestion";
 import { PromptInput } from "./PromptInput";
@@ -90,6 +91,7 @@ export function ChatWorkspace(props: ChatProps) {
   const [openHandout, setOpenHandout] = useState<Handout | null>(null);
   const [viewedResource, setViewedResource] = useState<{ bundleId: string; kind: ResourceKind } | null>(null);
   const [recording, setRecording] = useState(false);
+  const deletion = useHistoryDeletion(onSessionExpired);
   const inFlight = useRef(false);
   const mounted = useRef(true);
   const active = useRef(activeId);
@@ -102,7 +104,7 @@ export function ChatWorkspace(props: ChatProps) {
   useStudyActivity(mode === "study" ? viewedResource?.bundleId ?? lastBundle : null,
     pendingOutput !== null, viewedResource?.kind);
   const sending = pendingOutput !== null;
-  const composerDisabled = sending || Boolean(activeId && !current);
+  const composerDisabled = sending || deletion.deleting || Boolean(activeId && !current);
   const hasAudio = draft.files.some(isAudio);
 
   useEffect(() => {
@@ -150,8 +152,22 @@ export function ChatWorkspace(props: ChatProps) {
   }
 
   function selectThread(id?: string) {
-    if (inFlight.current || recording) return;
+    if (inFlight.current || recording || deletion.deleting) return;
     setParams(id ? { id } : {});
+  }
+
+  function deleteThread(id: string) {
+    void deletion.remove(`${api}/${encodeURIComponent(id)}${scopeQuery}`, () => {
+      setThreads((history) => history.filter((item) => item.id !== id));
+      delete attempts.current[id];
+      setDrafts(({ [id]: _deleted, ...remaining }) => remaining);
+      if (active.current === id) {
+        setThread(null);
+        setOpenHandout(null);
+        setViewedResource(null);
+        setParams({}, { replace: true });
+      }
+    });
   }
 
   function addFiles(files: File[]) {
@@ -170,7 +186,7 @@ export function ChatWorkspace(props: ChatProps) {
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inFlight.current || recording || (!draft.text.trim() && !draft.files.length) || (activeId && !current)) return;
+    if (inFlight.current || recording || composerDisabled || (!draft.text.trim() && !draft.files.length)) return;
     const submitter = (event.nativeEvent as SubmitEvent).submitter;
     const output: Output = tutor && submitter instanceof HTMLButtonElement && submitter.value === "handout" ? "handout" : "reply";
     inFlight.current = true;
@@ -225,16 +241,21 @@ export function ChatWorkspace(props: ChatProps) {
       <aside className="conversation-history" aria-label="历史对话">
         <div className="history-header">
           <h2>历史对话</h2>
-          <button className="secondary" type="button" disabled={sending || recording} onClick={() => selectThread()}>＋ 新对话</button>
+          <button className="secondary" type="button" disabled={sending || recording || deletion.deleting} onClick={() => selectThread()}>＋ 新对话</button>
         </div>
         <div className="history-list">
           {listStatus && <p className="profile-muted" role="status">{listStatus}</p>}
+          {deletion.error && <p className="error" role="alert">{deletion.error}</p>}
           {!threads.length && !listStatus && <p className="profile-muted">开始对话后，记录会出现在这里。</p>}
           {threads.map((item) => (
-            <button className="history-entry" type="button" key={item.id} aria-current={activeId === item.id ? "true" : undefined}
-              disabled={sending || recording} onClick={() => selectThread(item.id)} title={item.title}>
-              <span>{item.title}</span><time dateTime={item.updated_at}>{dateFormat.format(new Date(item.updated_at))}</time>
-            </button>
+            <div className="history-row" key={item.id}>
+              <button className="history-entry" type="button" aria-current={activeId === item.id ? "true" : undefined}
+                disabled={sending || recording || deletion.deleting} onClick={() => selectThread(item.id)} title={item.title}>
+                <span>{item.title}</span><time dateTime={item.updated_at}>{dateFormat.format(new Date(item.updated_at))}</time>
+              </button>
+              <HistoryDeleteButton title={item.title} disabled={sending || recording || deletion.deleting}
+                onDelete={() => deleteThread(item.id)} />
+            </div>
           ))}
         </div>
       </aside>

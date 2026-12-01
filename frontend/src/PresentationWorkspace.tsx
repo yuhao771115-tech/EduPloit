@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "react-router";
 import { DemoApiError, demoRequest } from "./demoApi";
+import { HistoryDeleteButton, useHistoryDeletion } from "./HistoryDelete";
 import { isComplete, OutlineEditor } from "./PresentationOutlineEditor";
 import { PresentationPreview } from "./PresentationPreview";
 import { PresentationTemplatePicker } from "./PresentationTemplatePicker";
@@ -34,12 +35,13 @@ export function PresentationWorkspace({ active, onSessionExpired }: { active: bo
   const [editing, setEditing] = useState<TextDraft | null>(null);
   const [busy, setBusy] = useState<Task | null>(null);
   const [error, setError] = useState<{ area: ErrorArea; text: string } | null>(null);
+  const deletion = useHistoryDeletion(onSessionExpired);
   const inFlight = useRef(false);
   const initialized = useRef(false);
   const transcript = useRef<HTMLDivElement>(null);
   const deck = archivedDeck ?? workspace?.deck;
   const canRevise = showPreview && !!deck && !archivedDeck;
-  const locked = !!busy || !!editing;
+  const locked = !!busy || !!editing || deletion.deleting;
   const draftChanged = JSON.stringify(outline) !== JSON.stringify(workspace?.outline ?? null);
   const validDraft = !!outline && isComplete(outline);
   const messages = workspace?.messages;
@@ -106,8 +108,7 @@ export function PresentationWorkspace({ active, onSessionExpired }: { active: bo
     });
   }
 
-  function newConversation() {
-    if (locked) return;
+  function resetConversation() {
     setWorkspace(null);
     setArchivedDeck(null);
     setOutline(null);
@@ -116,8 +117,20 @@ export function PresentationWorkspace({ active, onSessionExpired }: { active: bo
     setSlideIndex(0);
     setMessage("");
     setShowPreview(false);
-    setHistoryOpen(false);
     setError(null);
+  }
+
+  function newConversation() {
+    if (locked) return;
+    resetConversation();
+    setHistoryOpen(false);
+  }
+
+  function deleteConversation(id: string) {
+    void deletion.remove(`${threadsApi}/${id}`, () => {
+      setConversations((history) => history.filter((item) => item.id !== id));
+      if (workspace?.id === id) resetConversation();
+    });
   }
 
   function selectConversation(id: string) {
@@ -232,14 +245,19 @@ export function PresentationWorkspace({ active, onSessionExpired }: { active: bo
           <Link className="secondary workspace-hero-link" to="/agents">返回智能体工具</Link>
           {historyOpen && <aside className="card presentation-history" id="ppt-history" aria-label="PPT 历史记录">
             {error?.area === "history" && <p className="error" role="alert">{error.text}</p>}
+            {deletion.error && <p className="error" role="alert">{deletion.error}</p>}
             {!conversations.length && <p className="profile-muted">{busy === "history" ? "正在读取…" : "开始对话后，记录会出现在这里。"}</p>}
             {conversations.map((item) => (
-              <button key={item.id} className="history-entry" type="button" disabled={locked}
-                aria-current={item.id === workspace?.id ? "true" : undefined} onClick={() => selectConversation(item.id)} title={item.title}>
-                <span>{item.title}</span>
-                <time dateTime={item.updated_at}>{dateFormat.format(new Date(item.updated_at))}</time>
-                <small>{item.latest_version ? `已生成 · 版本 ${item.latest_version}` : "大纲草稿"}</small>
-              </button>
+              <div key={item.id} className="history-row">
+                <button className="history-entry" type="button" disabled={locked}
+                  aria-current={item.id === workspace?.id ? "true" : undefined} onClick={() => selectConversation(item.id)} title={item.title}>
+                  <span>{item.title}</span>
+                  <time dateTime={item.updated_at}>{dateFormat.format(new Date(item.updated_at))}</time>
+                  <small>{item.latest_version ? `已生成 · 版本 ${item.latest_version}` : "大纲草稿"}</small>
+                </button>
+                <HistoryDeleteButton title={item.title} disabled={locked} onDelete={() => deleteConversation(item.id)}
+                  confirmation={`删除「${item.title}」的 PPT 对话及其中的全部版本？`} />
+              </div>
             ))}
           </aside>}
         </div>} />

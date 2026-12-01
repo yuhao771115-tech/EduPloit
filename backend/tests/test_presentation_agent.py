@@ -150,6 +150,11 @@ class PresentationAgentTests(TestCase):
         third_page = [shape.text for shape in exported.slides[2].shapes if shape.has_text_frame]
         self.assertIn("学生手改的要点", third_page)
         self.assertIn("AI 改写后的要点", third_page)
+        self.assertEqual(stranger.delete(path).status_code, 404)
+        self.assertEqual(reopened.delete(path).status_code, 204)
+        self.assertEqual(client.get(endpoint + "/threads").json(), [])
+        self.assertEqual(client.get(path).status_code, 404)
+        self.assertEqual(client.get(prior_path + "/download").status_code, 404)
 
     def test_update_design_retains_original_text_and_old_version(self) -> None:
         engine = use_postgres(self)

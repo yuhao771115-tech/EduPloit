@@ -30,5 +30,5 @@ export function useAgentResource<T>(path: string, onSessionExpired: () => void) 
     return () => controller.abort();
   }, [path, onSessionExpired, request]);
 
-  return { resource, error, retry: () => { setError(""); setRequest((value) => value + 1); } };
+  return { resource, setResource, error, retry: () => { setError(""); setRequest((value) => value + 1); } };
 }

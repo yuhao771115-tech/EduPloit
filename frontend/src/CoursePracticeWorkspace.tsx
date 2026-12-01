@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { DemoApiError, demoRequest } from "./demoApi";
+import { HistoryDeleteButton, useHistoryDeletion } from "./HistoryDelete";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import "./coursePractice.css";
 
@@ -228,6 +229,8 @@ export function CoursePracticeWorkspace({ onSessionExpired }: SessionProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [request, setRequest] = useState<{ key: string; id: string } | null>(null);
+  const deletion = useHistoryDeletion(onSessionExpired);
+  const locked = busy || deletion.deleting;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -238,7 +241,7 @@ export function CoursePracticeWorkspace({ onSessionExpired }: SessionProps) {
   }, [onSessionExpired]);
 
   async function open(value: string, previousId?: string, historyId?: string) {
-    if (busy || !value.trim()) return;
+    if (locked || !value.trim()) return;
     setBusy(true);
     setClarification(null);
     setError("");
@@ -262,6 +265,14 @@ export function CoursePracticeWorkspace({ onSessionExpired }: SessionProps) {
     } finally { setBusy(false); }
   }
 
+  function deleteSheet(id: string) {
+    void deletion.remove(`${endpoint}/${encodeURIComponent(id)}`, () => {
+      setHistory((items) => items.filter((item) => item.id !== id));
+      setSheet((current) => current?.id === id ? null : current);
+      setRequest(null);
+    });
+  }
+
   return <main className="workspace practice-workspace">
     <WorkspaceHeader title="课程题目训练智能体" tone="study"
       description="按整门课或章节生成题单，在线作答并查看解析。" />
@@ -271,30 +282,34 @@ export function CoursePracticeWorkspace({ onSessionExpired }: SessionProps) {
           <label htmlFor="practice-demand">训练需求</label>
           <input id="practice-demand" value={demand} maxLength={240} onChange={(event) => setDemand(event.target.value)}
             placeholder="例如：我要训练数据结构，或给我 6 道 TCP 练习" />
-          <button type="submit" className="primary" disabled={busy || !demand.trim()}>{busy ? "正在加载…" : "生成题单"}</button>
+          <button type="submit" className="primary" disabled={locked || !demand.trim()}>{busy ? "正在加载…" : "生成题单"}</button>
         </form>
         {error && <p className="error" role="alert">{error}</p>}
         {clarification && <div className="practice-clarification">
           <p role="status">{clarification.clarification}</p>
           {clarification.choices.map((choice) => <button type="button" className="secondary" key={choice}
-            disabled={busy} onClick={() => { setDemand(choice); void open(choice); }}>{choice}</button>)}
+            disabled={locked} onClick={() => { setDemand(choice); void open(choice); }}>{choice}</button>)}
         </div>}
         {sheet && <>
           <AnswerSheet key={sheet.id} initial={sheet} onSessionExpired={onSessionExpired}
             onSubmitted={() => setHistory((current) => current.map((item) => item.id === sheet.id ? { ...item, submitted: true } : item))} />
           {history.find((item) => item.id === sheet.id)?.submitted &&
-            <button type="button" className="secondary practice-next" disabled={busy}
+            <button type="button" className="secondary practice-next" disabled={locked}
               onClick={() => void open(sheet.title, sheet.id)}>生成下一轮题单</button>}
         </>}
       </section>
       <aside className="practice-panel practice-history">
         <h2>训练历史</h2>
+        {deletion.error && <p className="error" role="alert">{deletion.error}</p>}
         {!history.length && <p>还没有训练记录。</p>}
-        <ul>{history.map((item) => <li key={item.id}>
-          <button type="button" className="text-button" disabled={busy}
-            aria-current={sheet?.id === item.id ? "true" : undefined}
-            onClick={() => void open(item.title, undefined, item.id)}>{item.title}</button>
-          <small>{item.question_count} 题 · {item.submitted ? "已提交" : "待作答"} · {new Date(item.created_at).toLocaleString("zh-CN")}</small>
+        <ul>{history.map((item) => <li className="history-row" key={item.id}>
+          <div>
+            <button type="button" className="text-button" disabled={locked}
+              aria-current={sheet?.id === item.id ? "true" : undefined}
+              onClick={() => void open(item.title, undefined, item.id)}>{item.title}</button>
+            <small>{item.question_count} 题 · {item.submitted ? "已提交" : "待作答"} · {new Date(item.created_at).toLocaleString("zh-CN")}</small>
+          </div>
+          <HistoryDeleteButton title={item.title} disabled={locked} onDelete={() => deleteSheet(item.id)} />
         </li>)}</ul>
       </aside>
     </div>

@@ -47,3 +47,4 @@ class MediaJob(MediaJobView):
     request_id: UUID
     provider_task_id: str | None
     next_poll_at: datetime
+    history_deleted_at: datetime | None = None

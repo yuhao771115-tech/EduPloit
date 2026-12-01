@@ -193,3 +193,7 @@ class KnowledgeGraphApiTests(TestCase):
         self.sign_in(peer, "graph-peer")
         self.assertEqual(peer.get(url + "/views").json(), [])
         self.assertEqual(peer.get(saved).status_code, 404)
+        self.assertEqual(peer.delete(saved).status_code, 404)
+        self.assertEqual(client.delete(saved).status_code, 204)
+        self.assertEqual(client.get(saved).status_code, 404)
+        self.assertEqual([item["id"] for item in client.get(url + "/views").json()], [second.json()["id"]])

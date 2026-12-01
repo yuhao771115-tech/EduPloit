@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 import { DemoApiError, demoRequest } from "./demoApi";
+import { HistoryDeleteButton, useHistoryDeletion } from "./HistoryDelete";
 import { KnowledgeGraphCanvas } from "./KnowledgeGraphCanvas";
 import type { RelationKind } from "./KnowledgeGraphCanvas";
 import { PromptInput } from "./PromptInput";
@@ -50,16 +51,18 @@ function graphCenter(graph: Graph): string {
   return graph.root_id ?? graph.nodes[0].id;
 }
 
-function KnowledgeGraphHistory({ active, disabled, onSelect, onSessionExpired }: {
+function KnowledgeGraphHistory({ active, disabled, onSelect, onDeleted, onSessionExpired }: {
   active: string | null;
   disabled: boolean;
   onSelect: (id: string) => void;
+  onDeleted: (id: string) => void;
   onSessionExpired: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const request = useRef<AbortController | null>(null);
   const [records, setRecords] = useState<ViewSummary[] | null>(null);
   const [error, setError] = useState("");
+  const deletion = useHistoryDeletion(onSessionExpired);
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -88,18 +91,24 @@ function KnowledgeGraphHistory({ active, disabled, onSelect, onSessionExpired }:
         <h2 id="kg-history-title">历史记录</h2>
         <button className="secondary" type="button" onClick={() => dialog.current?.close()}>关闭</button>
       </header>
+      {deletion.error && <p className="error" role="alert">{deletion.error}</p>}
       {error ? <div className="kg-history-message">
         <p className="error" role="alert">{error}</p><button className="secondary" type="button" onClick={load}>重试</button>
       </div> : !records ? <p className="profile-muted" role="status">正在读取历史记录…</p>
         : records.length === 0 ? <p className="profile-muted">还没有生成过图谱。</p>
         : <ul className="kg-history-list">{records.map(({ id, title, goal, created_at }) => (
-          <li key={id}>
-            <button className="history-entry" type="button" aria-current={id === active ? "true" : undefined}
+          <li className="history-row" key={id}>
+            <button className="history-entry" type="button" disabled={deletion.deleting} aria-current={id === active ? "true" : undefined}
               onClick={() => { dialog.current?.close(); onSelect(id); }}>
               <strong>{title}</strong>
               {goal !== title && <span>{goal}</span>}
               {created_at && <time dateTime={created_at}>{historyDate.format(new Date(created_at))}</time>}
             </button>
+            <HistoryDeleteButton title={title} disabled={deletion.deleting} onDelete={() =>
+              void deletion.remove(`${api}/views/${id}`, () => {
+                setRecords((items) => items?.filter((item) => item.id !== id) ?? null);
+                onDeleted(id);
+              })} />
           </li>
         ))}</ul>}
     </dialog>
@@ -254,7 +263,12 @@ export function KnowledgeGraphWorkspace({ onSessionExpired }: { onSessionExpired
   return <main className="workspace kg-workspace">
     <WorkspaceHeader title="知识图谱智能体" tone="study" size="compact"
       actions={<>
-        <KnowledgeGraphHistory active={viewId} disabled={generating} onSessionExpired={onSessionExpired} onSelect={(id) => {
+        <KnowledgeGraphHistory active={viewId} disabled={generating} onSessionExpired={onSessionExpired} onDeleted={(id) => {
+          if (id === viewId) {
+            setResult(null);
+            setParams({}, { replace: true });
+          }
+        }} onSelect={(id) => {
           if (id === viewId) return;
           setGenerateError("");
           setParams({ view: id });

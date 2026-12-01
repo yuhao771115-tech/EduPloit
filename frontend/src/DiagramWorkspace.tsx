@@ -6,6 +6,7 @@ import { DemoApiError, demoRequest } from "./demoApi";
 import { diagramBlob, diagramPng, downloadDiagram, renderDiagram } from "./diagramRender";
 import type { RenderedDiagram } from "./diagramRender";
 import { DiagramStructure } from "./DiagramStructure";
+import { HistoryDeleteButton } from "./HistoryDelete";
 import { diagramApi, diagramTypes, exampleDiagram } from "./diagrams";
 import type { Diagram, DiagramDocument, DiagramDraft, DiagramKind, DiagramSummary } from "./diagrams";
 import { WorkspaceHeader } from "./WorkspaceHeader";
@@ -133,6 +134,26 @@ export function DiagramWorkspace({ onSessionExpired }: { onSessionExpired: () =>
       setCode(saved.code);
       setGraphDirty(false);
       await render(saved.code, saved.graph.kind, signal);
+    });
+  }
+
+  function deleteDocument(id: string) {
+    void run("正在删除图稿…", async (signal) => {
+      await demoRequest<void>(`${documentsApi}/${id}`, "DELETE", undefined, signal);
+      if (signal.aborted) return;
+      records.setResource((items) => items?.filter((item) => item.id !== id) ?? null);
+      if (record.id === id) {
+        setKind("auto");
+        setDescription("");
+        setGraph(null);
+        setPreview(null);
+        setCode("");
+        setQuestions([]);
+        setIssues([]);
+        setReason("");
+        setRenderError("");
+        setRecord({ id: crypto.randomUUID(), revision: null });
+      }
     });
   }
 
@@ -276,10 +297,11 @@ export function DiagramWorkspace({ onSessionExpired }: { onSessionExpired: () =>
         {busy && <p role="status">{busy}</p>}
         {error && <p className="error" role="alert">{error}</p>}
         <ul>
-          {records.resource?.map((entry) => <li key={entry.id}>
+          {records.resource?.map((entry) => <li className="history-row" key={entry.id}>
             <button type="button" className="history-entry" disabled={!!busy} onClick={() => loadDocument(entry.id)}>
               <strong>{entry.title}</strong><small>{diagramTypes[entry.kind].name} · {new Date(entry.updated_at).toLocaleDateString("zh-CN")}</small>
             </button>
+            <HistoryDeleteButton title={entry.title} disabled={!!busy} onDelete={() => deleteDocument(entry.id)} />
           </li>)}
         </ul>
       </section>

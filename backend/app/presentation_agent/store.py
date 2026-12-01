@@ -76,6 +76,15 @@ def create_workspace(user_id: UUID) -> Workspace:
         return read_workspace(connection, user_id, insert_workspace(connection, user_id))
 
 
+def delete_workspace(user_id: UUID, thread_id: UUID) -> None:
+    with database.get_engine().begin() as connection:
+        deleted = connection.scalar(text("""
+            DELETE FROM presentation_threads WHERE id = :id AND user_id = :user_id RETURNING id
+        """), {"id": thread_id, "user_id": user_id})
+        if deleted is None:
+            raise HTTPException(404, "未找到这条 PPT 对话。")
+
+
 def check_revision(workspace: Workspace, revision: int) -> None:
     if workspace.revision != revision:
         raise HTTPException(409, "这条 PPT 对话已在其他页面更新，请重新打开历史记录后再试。")

@@ -270,6 +270,7 @@ def select_questions(plan: TrainingPlan, recent: dict[str, bool], seen: set[str]
 def owned_set(connection: Connection, user_id: UUID, set_id: UUID, *, lock: bool = False) -> Row:
     row = connection.execute(text("""
         SELECT * FROM course_practice_sets WHERE id = :id AND user_id = :owner
+            AND (history_deleted_at IS NULL OR job_id IS NOT NULL)
     """ + (" FOR UPDATE" if lock else "")), {"id": set_id, "owner": user_id}).one_or_none()
     if row is None:
         raise HTTPException(404, "没有找到这份训练题单。")
@@ -383,7 +384,8 @@ def save_direct_set(user_id: UUID, request_id: UUID, plan: TrainingPlan, avoid: 
 def history(account: SignedIn) -> list[dict]:
     with database.get_engine().connect() as connection:
         rows = connection.execute(text("""
-            SELECT * FROM course_practice_sets WHERE user_id = :owner ORDER BY created_at DESC, id DESC LIMIT 30
+            SELECT * FROM course_practice_sets WHERE user_id = :owner AND history_deleted_at IS NULL
+            ORDER BY created_at DESC, id DESC LIMIT 30
         """), {"owner": account.id})
         return [set_summary(row) for row in rows]
 
@@ -392,6 +394,17 @@ def history(account: SignedIn) -> list[dict]:
 def read_set(set_id: UUID, account: SignedIn) -> dict:
     with database.get_engine().connect() as connection:
         return set_view(owned_set(connection, account.id, set_id))
+
+
+@router.delete("/sets/{set_id}", status_code=204)
+def delete_set(set_id: UUID, account: SignedIn) -> None:
+    with database.get_engine().begin() as connection:
+        deleted = connection.scalar(text("""
+            UPDATE course_practice_sets SET history_deleted_at = now()
+            WHERE id = :id AND user_id = :owner AND history_deleted_at IS NULL RETURNING id
+        """), {"id": set_id, "owner": account.id})
+        if deleted is None:
+            raise HTTPException(404, "没有找到这份训练题单。")
 
 
 def check_answers(questions: list[Question], answers: dict[str, str]) -> dict[str, str]:

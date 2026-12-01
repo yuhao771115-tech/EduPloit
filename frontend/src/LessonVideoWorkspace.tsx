@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "react-router";
 import { DemoApiError, demoRequest } from "./demoApi";
+import { HistoryDeleteButton, useHistoryDeletion } from "./HistoryDelete";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import "./lessonVideo.css";
 
@@ -45,6 +46,8 @@ export function LessonVideoWorkspace({ onSessionExpired }: { onSessionExpired: (
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [historyError, setHistoryError] = useState("");
+  const deletion = useHistoryDeletion(onSessionExpired);
+  const historyRevision = useRef(0);
   const pending = useRef(false);
   const requestId = useRef<string | null>(null);
   const navigation = useRef<AbortController | null>(null);
@@ -86,10 +89,11 @@ export function LessonVideoWorkspace({ onSessionExpired }: { onSessionExpired: (
     async function refresh() {
       if (running) return;
       running = true;
+      const revision = historyRevision.current;
       try {
         const history = await demoRequest<Job[]>(`${api}/jobs`, "GET", undefined, controller.signal);
         if (!controller.signal.aborted) {
-          setJobs((items) => mergeJobs(items, history));
+          if (revision === historyRevision.current) setJobs(history);
           setHistoryError("");
         }
       } catch (failure) {
@@ -116,9 +120,18 @@ export function LessonVideoWorkspace({ onSessionExpired }: { onSessionExpired: (
     requestId.current = null;
   }
 
+  function deleteJob(id: string) {
+    void deletion.remove(`${api}/jobs/${id}`, () => {
+      historyRevision.current += 1;
+      setJobs((current) => current.filter((job) => job.id !== id));
+      setSelected((current) => current === id ? null : current);
+      requestId.current = null;
+    });
+  }
+
   async function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending.current || prompt.trim().length < 2) return;
+    if (pending.current || deletion.deleting || prompt.trim().length < 2) return;
     pending.current = true;
     setSubmitting(true);
     setError("");
@@ -129,6 +142,7 @@ export function LessonVideoWorkspace({ onSessionExpired }: { onSessionExpired: (
         request_id: requestId.current, prompt: prompt.trim(), presenter,
       }, signal);
       if (signal?.aborted) return;
+      historyRevision.current += 1;
       setJobs((items) => mergeJobs(items, [submitted]));
       setSelected(submitted.id);
       requestId.current = null;
@@ -155,18 +169,24 @@ export function LessonVideoWorkspace({ onSessionExpired }: { onSessionExpired: (
             </button>
             <section className="card lesson-history-popover" id="lesson-history" aria-label="生成记录" hidden={!historyOpen}>
               {historyError && <p className="prompt-feedback" role="status">{historyError}</p>}
+              {deletion.error && <p className="error" role="alert">{deletion.error}</p>}
               {!historyError && !jobs.length && <p className="profile-muted">{loading ? "正在读取…" : "暂无生成记录。"}</p>}
               {jobs.length > 0 && <div className="media-history-list">
                 {jobs.map((item) => (
-                  <button className="history-entry media-history-entry" type="button" key={item.id}
-                    aria-current={job?.id === item.id ? "true" : undefined}
-                    onClick={() => {
-                      setSelected(item.id);
-                      setHistoryOpen(false);
-                      historyButton.current?.focus();
-                    }}>
-                    <span>{item.plan?.title ?? item.prompt}</span><small>{statusText[item.status]}</small>
-                  </button>
+                  <div className="history-row" key={item.id}>
+                    <button className="history-entry media-history-entry" type="button"
+                      aria-current={job?.id === item.id ? "true" : undefined}
+                      onClick={() => {
+                        setSelected(item.id);
+                        setHistoryOpen(false);
+                        historyButton.current?.focus();
+                      }}>
+                      <span>{item.plan?.title ?? item.prompt}</span><small>{statusText[item.status]}</small>
+                    </button>
+                    <HistoryDeleteButton title={item.plan?.title ?? item.prompt} disabled={submitting || deletion.deleting}
+                      confirmation={active(item) ? "从历史记录移除这条任务？后台生成会继续。" : undefined}
+                      onDelete={() => deleteJob(item.id)} />
+                  </div>
                 ))}
               </div>}
             </section>

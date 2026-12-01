@@ -169,6 +169,11 @@ def read_thread(thread_id: UUID, account: SignedInAccount) -> WorkspaceView:
     return workspace_view(store.get_workspace(account.id, thread_id))
 
 
+@router.delete("/threads/{thread_id}", status_code=204)
+def delete_thread(thread_id: UUID, account: SignedInAccount) -> None:
+    store.delete_workspace(account.id, thread_id)
+
+
 @router.put("/threads/{thread_id}/outline")
 def save_outline(thread_id: UUID, request: SaveOutline, account: SignedInAccount) -> WorkspaceView:
     workspace = load_revision(account, thread_id, request.revision)

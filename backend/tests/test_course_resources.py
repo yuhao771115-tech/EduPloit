@@ -1,3 +1,5 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 from uuid import UUID, uuid4
@@ -288,3 +290,13 @@ class CourseResourcesTests(TestCase):
         reconcile_video()
         self.assertEqual(cards()["video"]["video_id"], str(video_id))
         self.assertEqual(cards()["handout"]["status"], "succeeded")
+        video = f"{self.base}/lesson-videos/jobs/{video_id}"
+        self.assertEqual(self.client.delete(video).status_code, 204)
+        self.assertEqual(self.client.get(video).status_code, 404)
+        self.assertEqual(self.client.get(f"{self.base}/lesson-videos/jobs").json(), [])
+        self.assertEqual(cards()["video"]["video_id"], str(video_id))
+        with TemporaryDirectory() as directory:
+            file = Path(directory) / "lesson.mp4"
+            file.write_bytes(b"test video")
+            with patch("app.lesson_video.router.video_path", return_value=file):
+                self.assertEqual(self.client.get(video + "/file").status_code, 200)

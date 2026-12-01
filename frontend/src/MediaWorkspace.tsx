@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "react-router";
 import { DemoApiError, demoRequest } from "./demoApi";
+import { HistoryDeleteButton, useHistoryDeletion } from "./HistoryDelete";
 import { PromptInput } from "./PromptInput";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 
@@ -48,6 +49,8 @@ export function MediaWorkspace({ kind, onSessionExpired }: { kind: MediaKind; on
   const [error, setError] = useState("");
   const [historyError, setHistoryError] = useState("");
   const [historyLoading, setHistoryLoading] = useState(true);
+  const deletion = useHistoryDeletion(onSessionExpired);
+  const historyRevision = useRef(0);
   const attempt = useRef<string | null>(null);
   const inFlight = useRef(false);
   const navigation = useRef<AbortController | null>(null);
@@ -67,10 +70,11 @@ export function MediaWorkspace({ kind, onSessionExpired }: { kind: MediaKind; on
     async function refresh() {
       if (waiting) return;
       waiting = true;
+      const revision = historyRevision.current;
       try {
         const next = await demoRequest<Job[]>(`${api}?kind=${kind}`, "GET", undefined, controller.signal);
         if (!controller.signal.aborted) {
-          setJobs((current) => mergeJobs(current, next));
+          if (revision === historyRevision.current) setJobs(next);
           setHistoryError("");
         }
       } catch (failure) {
@@ -102,9 +106,18 @@ export function MediaWorkspace({ kind, onSessionExpired }: { kind: MediaKind; on
     if (job.duration === 5 || job.duration === 10) setDuration(job.duration);
   }
 
+  function deleteJob(id: string) {
+    void deletion.remove(`${api}/${id}?kind=${kind}`, () => {
+      historyRevision.current += 1;
+      setJobs((current) => current.filter((job) => job.id !== id));
+      setSelected((current) => current === id ? null : current);
+      attempt.current = null;
+    });
+  }
+
   async function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inFlight.current || !prompt.trim()) return;
+    if (inFlight.current || deletion.deleting || !prompt.trim()) return;
     inFlight.current = true;
     setSubmitting(true);
     setError("");
@@ -116,6 +129,7 @@ export function MediaWorkspace({ kind, onSessionExpired }: { kind: MediaKind; on
         kind, request_id: requestId, prompt: prompt.trim(), ratio, duration: video ? duration : null,
       }, signal);
       if (signal?.aborted) return;
+      historyRevision.current += 1;
       setJobs((current) => mergeJobs(current, [job]));
       setSelected(job.id);
       attempt.current = null;
@@ -158,19 +172,25 @@ export function MediaWorkspace({ kind, onSessionExpired }: { kind: MediaKind; on
               </label>}
             </div>
             {error && <p className="error" role="alert">{error}</p>}
-            <button className="primary media-generate" type="submit" disabled={submitting || !prompt.trim()}>
+            <button className="primary media-generate" type="submit" disabled={submitting || deletion.deleting || !prompt.trim()}>
               {submitting ? "正在提交…" : `生成${name}`}
             </button>
           </form>
           <section className="card media-history" aria-labelledby="media-history-title">
             <h2 id="media-history-title">生成记录</h2>
             {historyError && <p className="prompt-feedback" role="status">{historyError}</p>}
+            {deletion.error && <p className="error" role="alert">{deletion.error}</p>}
             {!historyError && !jobs.length && <p className="profile-muted">{historyLoading ? "正在读取…" : "生成任务会显示在这里。"}</p>}
             <div className="media-history-list">
-              {jobs.map((job) => <button className="history-entry media-history-entry" key={job.id} type="button"
-                aria-current={item?.id === job.id ? "true" : undefined} onClick={() => setSelected(job.id)} title={job.prompt}>
-                <span>{job.prompt}</span><small>{statusText[job.status]}</small>
-              </button>)}
+              {jobs.map((job) => <div className="history-row" key={job.id}>
+                <button className="history-entry media-history-entry" type="button"
+                  aria-current={item?.id === job.id ? "true" : undefined} onClick={() => setSelected(job.id)} title={job.prompt}>
+                  <span>{job.prompt}</span><small>{statusText[job.status]}</small>
+                </button>
+                <HistoryDeleteButton title={job.prompt} disabled={submitting || deletion.deleting}
+                  confirmation={active(job) ? "从历史记录移除这条任务？后台生成会继续。" : undefined}
+                  onDelete={() => deleteJob(job.id)} />
+              </div>)}
             </div>
           </section>
         </div>

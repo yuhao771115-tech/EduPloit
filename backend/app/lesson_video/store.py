@@ -12,17 +12,20 @@ from app.lesson_video.models import CreateLesson, LessonJob, LessonPlan, Status
 def list_jobs(user_id: UUID) -> list[LessonJob]:
     with database.get_engine().connect() as connection:
         rows = connection.execute(text("""
-            SELECT * FROM lesson_video_jobs WHERE user_id = :user_id
+            SELECT * FROM lesson_video_jobs WHERE user_id = :user_id AND history_deleted_at IS NULL
             ORDER BY created_at DESC, id DESC LIMIT 50
         """), {"user_id": user_id}).mappings()
         return [LessonJob.model_validate(row) for row in rows]
 
 
-def get_job(user_id: UUID, job_id: UUID) -> LessonJob:
+def get_job(user_id: UUID, job_id: UUID, *, allow_course_video: bool = False) -> LessonJob:
     with database.get_engine().connect() as connection:
         row = connection.execute(text("""
-            SELECT * FROM lesson_video_jobs WHERE user_id = :user_id AND id = :id
-        """), {"user_id": user_id, "id": job_id}).mappings().one_or_none()
+            SELECT v.* FROM lesson_video_jobs v WHERE v.user_id = :user_id AND v.id = :id
+                AND (v.history_deleted_at IS NULL OR (:allow_course_video AND EXISTS (
+                    SELECT 1 FROM generation_job_items i WHERE i.lesson_job_id = v.id AND i.user_id = v.user_id
+                )))
+        """), {"user_id": user_id, "id": job_id, "allow_course_video": allow_course_video}).mappings().one_or_none()
     if row is None:
         raise HTTPException(404, "未找到这条讲解视频任务。")
     return LessonJob.model_validate(row)
@@ -30,7 +33,20 @@ def get_job(user_id: UUID, job_id: UUID) -> LessonJob:
 
 def reserve(user_id: UUID, request: CreateLesson) -> LessonJob:
     with database.get_engine().begin() as connection:
-        return reserve_on(connection, user_id, request)
+        job = reserve_on(connection, user_id, request)
+        if job.history_deleted_at is not None:
+            raise HTTPException(404, "这条讲解视频记录已删除。")
+        return job
+
+
+def delete_job(user_id: UUID, job_id: UUID) -> None:
+    with database.get_engine().begin() as connection:
+        deleted = connection.scalar(text("""
+            UPDATE lesson_video_jobs SET history_deleted_at = now()
+            WHERE id = :id AND user_id = :user_id AND history_deleted_at IS NULL RETURNING id
+        """), {"id": job_id, "user_id": user_id})
+        if deleted is None:
+            raise HTTPException(404, "未找到这条讲解视频任务。")
 
 
 def reserve_on(connection: Connection, user_id: UUID, request: CreateLesson, plan: LessonPlan | None = None) -> LessonJob:

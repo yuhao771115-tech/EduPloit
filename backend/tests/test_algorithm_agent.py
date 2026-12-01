@@ -178,9 +178,22 @@ class AlgorithmWorkspaceTests(TestCase):
             self.assertEqual(context["当前代码"], edited)
             self.assertFalse(context["最近提交对应当前代码"])
         self.assertTrue(client.post(sub, json={"code": edited}).json()["completed"])
+        another = client.get(self.algorithm + "?language=cpp").json()["problems"][1]["id"]
+        another_submission = f"{self.algorithm}/problems/{another}/submissions?language=cpp"
+        self.assertEqual(client.post(another_submission, json={"code": CPP_MAX}).status_code, 200)
         stranger = self.enterContext(TestClient(app))
         self.sign_in(stranger, "algo-other")
         self.assertEqual(stranger.post(chat, json={"code": CPP_MAX, "question": "有思路吗？"}).status_code, 409)
+        history = self.algorithm + "/history?language=cpp"
+        self.assertEqual(stranger.delete(history).status_code, 204)
+        self.assertIsNotNone(client.get(self.algorithm + "?language=cpp").json()["assessment"])
+        self.assertEqual(client.delete(history).status_code, 204)
+        self.assertIsNone(client.get(self.algorithm + "?language=cpp").json()["assessment"])
+        self.assertIsNotNone(client.get(self.algorithm + "?language=python").json()["assessment"])
+        restarted = client.post(self.algorithm + "/assessment?language=cpp", json=payload).raise_for_status().json()
+        self.assertTrue(all(problem["latest"] is None for problem in restarted["problems"]))
+        repeated = client.post(another_submission, json={"code": CPP_MAX, "assess": True}).raise_for_status().json()
+        self.assertFalse(repeated["assessment_recorded"])
 
     def test_round_completion_reassessment_and_bank_statuses(self):
         client = self.enterContext(TestClient(app))

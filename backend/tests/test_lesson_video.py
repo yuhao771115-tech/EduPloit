@@ -84,6 +84,12 @@ class LessonVideoTests(TestCase):
                 self.assertEqual(result.status_code, 200)
                 self.assertIn("attachment", result.headers["content-disposition"])
         self.assertEqual(client.get(route + "/jobs").json()[0]["status"], "succeeded")
+        self.assertEqual(stranger.delete(endpoint).status_code, 404)
+        self.assertEqual(client.delete(endpoint).status_code, 204)
+        self.assertEqual(client.get(route + "/jobs").json(), [])
+        self.assertEqual(client.get(endpoint).status_code, 404)
+        self.assertEqual(client.get(endpoint + "/file").status_code, 404)
+        self.assertEqual(client.post(route + "/jobs", json=request).status_code, 404)
 
 
 class LessonVoiceTests(IsolatedAsyncioTestCase):

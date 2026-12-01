@@ -40,9 +40,14 @@ def job_status(job_id: UUID, account: SignedInAccount):
     return store.get_job(account.id, job_id)
 
 
+@router.delete("/jobs/{job_id}", status_code=204)
+def delete_job(job_id: UUID, account: SignedInAccount) -> None:
+    store.delete_job(account.id, job_id)
+
+
 @router.get("/jobs/{job_id}/file")
 def job_file(job_id: UUID, account: SignedInAccount, download: bool = False) -> FileResponse:
-    job = store.get_job(account.id, job_id)
+    job = store.get_job(account.id, job_id, allow_course_video=True)
     path = video_path(job_id)
     if job.status != "succeeded" or not path.is_file():
         raise HTTPException(404, "讲解视频尚不可播放。")

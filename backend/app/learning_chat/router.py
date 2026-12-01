@@ -267,6 +267,19 @@ def read_thread(thread_id: UUID, scope: ScopedChat) -> ThreadView:
     return load_thread(scope, thread_id).view()
 
 
+@router.delete("/{mode}/threads/{thread_id}", status_code=204)
+def delete_thread(thread_id: UUID, scope: ScopedChat) -> None:
+    with database.get_engine().begin() as connection:
+        deleted = connection.scalar(text("""
+            UPDATE learning_conversations SET status = 'archived'
+            WHERE id = :id AND user_id = :user_id AND kind = :mode AND status = 'active'
+                AND custom_agent_id IS NOT DISTINCT FROM CAST(:agent_id AS uuid)
+            RETURNING id
+        """), {"id": thread_id, **scope.query()})
+        if deleted is None:
+            raise HTTPException(404, "未找到这条对话。")
+
+
 @router.post("/{mode}/threads/{thread_id}/turns")
 async def send_turn(
     thread_id: UUID,

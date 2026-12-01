@@ -73,3 +73,4 @@ class LessonJob(LessonView):
     request_id: UUID
     lease_until: datetime | None
     attempts: int
+    history_deleted_at: datetime | None = None

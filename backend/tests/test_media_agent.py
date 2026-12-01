@@ -119,6 +119,12 @@ class MediaFlowTests(TestCase):
             self.assertEqual(download.status_code, 200)
             self.assertEqual(download.content, png)
             self.assertTrue(download.headers["Content-Disposition"].startswith("attachment"))
+            self.assertEqual(visitor.delete(url + "?kind=image").status_code, 404)
+            self.assertEqual(client.delete(url + "?kind=video").status_code, 404)
+            self.assertEqual(client.delete(url + "?kind=image").status_code, 204)
+            self.assertEqual(client.get(MEDIA + "?kind=image").json(), [])
+            self.assertEqual(client.get(url + "/file").status_code, 404)
+            self.assertEqual(client.post(MEDIA, json=data).status_code, 404)
 
 
 class PromptRefinementTests(TestCase):
