@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from uuid import UUID, uuid5
+from uuid import UUID, uuid4, uuid5
 
 from fastapi import HTTPException
 from pydantic import Field
@@ -9,7 +9,9 @@ from sqlalchemy.engine import Connection
 from starlette.concurrency import run_in_threadpool
 
 from app import database
-from app.course_resources import CoursePlan, Description, Label, ResourceKind, refresh_status
+from app.course_practice import PracticeReference, create_set, prepare_generated
+from app.course_practice_bank import Question
+from app.course_resources import CoursePlan, Description, Label, ResourceKind, refresh_status, training_from_course
 from app.knowledge_graph import Concept, ConceptDetails, GraphView, Relation, generate_graph
 from app.learning_chat.handout import generate_course_handout
 from app.lesson_video import store as video_store
@@ -29,6 +31,7 @@ class WorkItem(Shape):
     user_id: UUID
     resource_type: ResourceKind
     attempt_count: int
+    profile_version: int | None = None
     plan: CoursePlan
 
 
@@ -97,7 +100,7 @@ def claim() -> WorkItem | None:
             return None
         row = connection.execute(text("""
             WITH pending AS (
-                SELECT i.id, j.task_snapshot -> 'course_resource_plan' AS plan
+                SELECT i.id, j.profile_version, j.task_snapshot -> 'course_resource_plan' AS plan
                 FROM generation_job_items i JOIN generation_jobs j ON j.id = i.job_id
                 WHERE j.task_snapshot ? 'course_resource_plan' AND i.status = 'queued'
                 ORDER BY i.updated_at, i.created_at, i.id LIMIT 1 FOR UPDATE OF i SKIP LOCKED
@@ -105,7 +108,7 @@ def claim() -> WorkItem | None:
             UPDATE generation_job_items i SET status = 'running', attempt_count = attempt_count + 1,
                 lease_until = now() + interval '3 minutes', updated_at = now()
             FROM pending WHERE i.id = pending.id
-            RETURNING i.id, i.job_id, i.task_id, i.user_id, i.resource_type, i.attempt_count, pending.plan
+            RETURNING i.id, i.job_id, i.task_id, i.user_id, i.resource_type, i.attempt_count, pending.profile_version, pending.plan
         """)).mappings().one_or_none()
         if row is None:
             return None
@@ -113,22 +116,30 @@ def claim() -> WorkItem | None:
         return WorkItem.model_validate(row)
 
 
-def publish(connection: Connection, item_id: UUID, content: Shape) -> None:
-    connection.execute(text("""
+def publish(connection: Connection, item_id: UUID, content: Shape) -> UUID:
+    return connection.execute(text("""
         INSERT INTO learning_resources (task_id, user_id, job_item_id, resource_type, review_status, status, content, published_at)
         SELECT task_id, user_id, id, resource_type, 'approved', 'published', CAST(:content AS jsonb), now()
-        FROM generation_job_items WHERE id = :id
-    """), {"id": item_id, "content": content.model_dump_json()})
+        FROM generation_job_items WHERE id = :id RETURNING id
+    """), {"id": item_id, "content": content.model_dump_json()}).scalar_one()
 
 
-def finish(item: WorkItem, *, status: str, content: Shape | None = None, error: str | None = None) -> None:
+def finish(item: WorkItem, *, status: str, content: Shape | None = None, error: str | None = None,
+           generated_questions: list[Question] | None = None) -> None:
     with database.get_engine().begin() as connection:
         result = connection.execute(text("""
             UPDATE generation_job_items SET status = :status, lease_until = NULL, error_code = :error, updated_at = now()
             WHERE id = :id AND status = 'running' AND attempt_count = :attempt AND lesson_job_id IS NULL
         """), {"id": item.id, "attempt": item.attempt_count, "status": status, "error": error})
         if result.rowcount:
-            if content is not None:
+            if item.resource_type == "practice" and status == "succeeded":
+                plan = item.plan.practice_plan or training_from_course(item.plan, item.plan.practice_demand or "")
+                set_id = uuid4()
+                resource_id = publish(connection, item.id, PracticeReference(id=set_id))
+                create_set(connection, item.user_id, item.id, plan, set_id=set_id, job_id=item.job_id,
+                           task_id=item.task_id, resource_id=resource_id, profile_version=item.profile_version,
+                           generated_questions=generated_questions)
+            elif content is not None:
                 publish(connection, item.id, content)
             refresh_status(connection, item.job_id)
 
@@ -173,6 +184,11 @@ def queue_video(item: WorkItem, plan: LessonPlan) -> None:
 
 async def build(item: WorkItem) -> None:
     try:
+        if item.resource_type == "practice":
+            plan = item.plan.practice_plan or training_from_course(item.plan, item.plan.practice_demand or "")
+            generated = await prepare_generated(item.user_id, plan, profile_version=item.profile_version)
+            await run_in_threadpool(finish, item, status="succeeded", generated_questions=generated)
+            return
         if item.resource_type == "video":
             plan = await request_json(
                 LESSON_PROMPT + "\n以共享方案为准。若范围是课程导览，用短片介绍主要模块和学习顺序，勿缩成单节知识点。",

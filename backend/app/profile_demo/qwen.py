@@ -210,7 +210,7 @@ async def request_json(
                 params = {
                     "model": settings.dashscope_chat_model,
                     "messages": [
-                        {"role": "system", "content": f"{system_prompt}\n格式定义：\n{schema}{correction}"},
+                        {"role": "system", "content": f"{system_prompt}\n请只返回符合以下定义的 JSON 对象：\n{schema}{correction}"},
                         {"role": "user", "content": payload},
                     ],
                     "response_format": {"type": "json_object"},

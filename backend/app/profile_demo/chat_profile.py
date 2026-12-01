@@ -212,6 +212,34 @@ def sync_chat_profile(connection: Connection, user_id: UUID) -> bool:
         elif recorded.last_learning_at is None or attempt.last_learning_at > recorded.last_learning_at:
             recorded.last_learning_at = attempt.last_learning_at
             recorded.last_topic = topic
+    training = connection.execute(text("""
+        WITH ranked AS (
+            SELECT id, skill_key, evaluated_at, score = maximum_score AS passed, answer_payload,
+                   row_number() OVER (PARTITION BY skill_key ORDER BY evaluated_at DESC, id DESC) AS rank
+            FROM learning_attempts
+            WHERE user_id = :owner AND rubric_version = 'course-practice-v1' AND first_independent_attempt
+              AND evaluated_at BETWEEN now() - interval '30 days' AND now()
+        )
+        SELECT * FROM ranked WHERE rank <= 2 ORDER BY skill_key, rank
+    """), {"owner": user_id})
+    scored = defaultdict(list)
+    for row in training:
+        scored[row.skill_key].append(row)
+    for skill, samples in scored.items():
+        subject, topic = skill.split("·", 1)
+        latest = samples[0]
+        if not latest.passed:
+            status, reason = "needs_review", "最近一次独立作答有误，建议完成对应知识点的变式练习。"
+        elif len(samples) == 2 and all(sample.passed for sample in samples):
+            applied = any(sample.answer_payload["difficulty"] == "应用" for sample in samples)
+            status = "applied" if applied else "basic"
+            reason = "已连续独立答对两个不同题族的题目。"
+        else:
+            continue
+        assessed.setdefault(course_key(subject), {})[normalize_topic(topic)] = TopicAssessment(
+            topic=topic, status=status, reason=reason, quote=latest.answer_payload["answer"],
+            attempt_id=latest.id, assessed_at=latest.evaluated_at,
+        )
     for learner_course in current.knowledge_base:
         if learner_course.source == "self_reported":
             key = course_key(learner_course.subject)

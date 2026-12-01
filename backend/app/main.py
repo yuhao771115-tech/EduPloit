@@ -10,6 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.algorithm_agent.router import router as algorithm_router
+from app.course_practice import router as course_practice_router
 from app.course_resources import router as course_resources_router
 from app.course_resource_worker import poll_course_resources
 from app.custom_agents import router as custom_agents_router
@@ -45,6 +46,7 @@ app.include_router(profile_demo_router)
 app.include_router(algorithm_router)
 app.include_router(learning_chat_router)
 app.include_router(course_resources_router)
+app.include_router(course_practice_router)
 app.include_router(custom_agents_router)
 app.include_router(presentation_router)
 app.include_router(media_router)

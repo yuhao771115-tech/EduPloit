@@ -1,18 +1,19 @@
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { DemoApiError, demoRequest } from "./demoApi";
+import { EmbeddedCoursePractice } from "./CoursePracticeWorkspace";
 import type { Graph } from "./KnowledgeGraphWorkspace";
 import { TutorHandoutDialog } from "./TutorHandout";
 import type { Handout } from "./TutorHandout";
-import { resourceNames } from "./studyActivity";
+import { resourceNames, type ResourceKind } from "./studyActivity";
 import "./courseResources.css";
 
 const KnowledgeGraphPanels = lazy(() => import("./KnowledgeGraphWorkspace")
   .then(({ KnowledgeGraphPanels }) => ({ default: KnowledgeGraphPanels })));
 
-const kinds = ["handout", "graph", "video"] as const;
+const kinds = ["handout", "graph", "video", "practice"] as const;
 type Kind = typeof kinds[number];
 type Status = "queued" | "running" | "succeeded" | "failed" | "cancelled";
-const labels = resourceNames;
+const labels = { ...resourceNames, practice: "训练题单" };
 const statuses: Record<Status, string> = {
   queued: "等待生成", running: "正在生成", succeeded: "可查看", failed: "生成失败", cancelled: "已取消",
 };
@@ -31,13 +32,15 @@ type Card = {
   handout?: Handout | null;
   graph?: Graph | null;
   video_id?: string | null;
+  practice_id?: string | null;
   completed?: boolean;
 };
 
 type Bundle = CourseBundleReference & { cards: Card[] };
 
-function ResourceViewer({ card, topic, onClose, complete }: {
+function ResourceViewer({ card, topic, onClose, complete, onSessionExpired, onPracticeSubmitted }: {
   card: Card; topic: string; onClose: () => void; complete: () => Promise<void>;
+  onSessionExpired: () => void; onPracticeSubmitted: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -77,7 +80,7 @@ function ResourceViewer({ card, topic, onClose, complete }: {
     <header className="handout-toolbar">
       <h2 id={titleId}>{topic} · {labels[card.kind]}</h2>
       <div className="resource-viewer-actions">
-        {completion}
+        {card.kind !== "practice" && completion}
         <button type="button" className="secondary" onClick={onClose}>关闭</button>
       </div>
     </header>
@@ -88,13 +91,15 @@ function ResourceViewer({ card, topic, onClose, complete }: {
     </div>}
     {card.video_id && <video src={`/api/profile-demo/lesson-videos/jobs/${encodeURIComponent(card.video_id)}/file`}
       controls preload="metadata" aria-label={`${topic}讲解视频`} />}
+    {card.practice_id && <EmbeddedCoursePractice setId={card.practice_id} onSessionExpired={onSessionExpired}
+      onSubmitted={onPracticeSubmitted} />}
   </dialog>;
 }
 
 export function CourseResources({ reference, onSessionExpired, onView }: {
   reference: CourseBundleReference;
   onSessionExpired: () => void;
-  onView: (value: { bundleId: string; kind: Kind } | null) => void;
+  onView: (value: { bundleId: string; kind: ResourceKind } | null) => void;
 }) {
   const [bundle, setBundle] = useState<Bundle | null>(null);
   const [view, setView] = useState<Card | null>(null);
@@ -153,8 +158,9 @@ export function CourseResources({ reference, onSessionExpired, onView }: {
 
   function open(card: Card) {
     setView(card);
+    if (card.kind === "practice") return;
     onView({ bundleId: reference.id, kind: card.kind });
-    if (cards.filter((item) => item.status === "succeeded").length >= 2) {
+    if (cards.filter((item) => item.kind !== "practice" && item.status === "succeeded").length >= 2) {
       void demoRequest(`/profile-activity/choices/${reference.id}`, "POST", { kind: card.kind }).catch(() => {});
     }
   }
@@ -176,17 +182,18 @@ export function CourseResources({ reference, onSessionExpired, onView }: {
     <header>
       <h3>{plan.topic}</h3>
       <span>{plan.scope === "overview" ? "课程概览" : "知识点详解"}</span>
-      {cards.length > 1 && cards.some((card) => card.kind === plan.preferred) &&
+      {cards.length > 1 && cards.some((card) => card.kind === plan.preferred && card.status === "succeeded") &&
         <p>建议先看{labels[plan.preferred]}</p>}
     </header>
     <ul className="course-resource-list">
       {cards.map((card) => <li key={card.kind} className="course-resource-card" data-status={card.status}>
         <strong>{labels[card.kind]}</strong>
         <span className="course-resource-status" role="status">
-          {card.completed ? "已学完" : (card.stage && videoStages[card.stage]) || statuses[card.status]}
+          {card.kind === "practice" && card.status === "succeeded" ? (card.completed ? "已提交" : "可作答")
+            : card.completed ? "已学完" : (card.stage && videoStages[card.stage]) || statuses[card.status]}
         </span>
         {card.status === "succeeded" && <button className="secondary" type="button" onClick={() => open(card)}
-          aria-label={`查看${plan.topic}${labels[card.kind]}`}>查看</button>}
+          aria-label={`查看${plan.topic}${labels[card.kind]}`}>{card.kind === "practice" ? (card.completed ? "看解析" : "开始作答") : "查看"}</button>}
         {card.status === "failed" && <>
           {card.error && <p>{card.error}</p>}
           <button className="secondary" type="button" disabled={retrying !== null}
@@ -200,6 +207,7 @@ export function CourseResources({ reference, onSessionExpired, onView }: {
     </div>}
     {retryError && <p className="error" role="alert">{retryError}</p>}
     {view && <ResourceViewer card={view} topic={plan.topic} complete={() => complete(view)}
+      onSessionExpired={onSessionExpired} onPracticeSubmitted={() => setRefresh((value) => value + 1)}
       onClose={() => { setView(null); onView(null); }} />}
   </section>;
 }

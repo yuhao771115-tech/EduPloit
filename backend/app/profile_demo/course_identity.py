@@ -10,6 +10,8 @@ COURSE_ALIASES = {
     "计组": "计算机组成原理",
     "计算机组成": "计算机组成原理",
     "computerorganization": "计算机组成原理",
+    "计网": "计算机网络",
+    "computernetworks": "计算机网络",
 }
 
 

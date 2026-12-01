@@ -12,6 +12,8 @@ from sqlalchemy.engine import Connection
 from starlette.concurrency import run_in_threadpool
 
 from app import database
+from app.course_practice import TrainingPlan, generated_plan, resolve as resolve_practice
+from app.course_practice_bank import MODULES as DATA_STRUCTURES_OUTLINE, NETWORK, TCP
 from app.knowledge_graph import GraphView
 from app.learning_chat.handout import Handout
 from app.profile_demo.accounts import Account, require_account
@@ -24,16 +26,10 @@ from app.profile_demo.suggestions import SuggestionDraft
 
 router = APIRouter(prefix="/api/profile-demo/course-resources", tags=["course-resources"])
 SignedIn = Annotated[Account, Depends(require_account)]
-ResourceKind = Literal["handout", "graph", "video"]
-RESOURCE_KINDS: tuple[ResourceKind, ...] = ("handout", "graph", "video")
+ResourceKind = Literal["handout", "graph", "video", "practice"]
+RESOURCE_KINDS: tuple[ResourceKind, ...] = ("handout", "graph", "video", "practice")
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 Description = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=220)]
-DATA_STRUCTURES_OUTLINE = (
-    "基本概念与复杂度", "线性表", "栈和队列", "串、数组和广义表", "树、二叉树和堆",
-    "图", "查找与散列", "内部排序", "外部排序",
-)
-
-
 class CoursePlan(Shape):
     course: Label
     topic: Label
@@ -43,7 +39,9 @@ class CoursePlan(Shape):
     learner_focus: Description
     example: Description
     preferred: ResourceKind
-    requested: list[ResourceKind] = Field(default_factory=list, max_length=3)
+    requested: list[ResourceKind] = Field(default_factory=list, max_length=4)
+    practice_demand: Annotated[str, StringConstraints(max_length=240)] | None = None
+    practice_plan: TrainingPlan | None = None
 
     @model_validator(mode="after")
     def check_outline(self) -> "CoursePlan":
@@ -57,7 +55,7 @@ class CoursePlan(Shape):
         return tuple(kind for kind in RESOURCE_KINDS if kind in selected)
 
     def brief(self) -> str:
-        data = self.model_dump(exclude={"preferred", "requested"})
+        data = self.model_dump(exclude={"preferred", "requested", "practice_demand", "practice_plan"})
         if self.scope == "overview":
             data["requirement"] = "交付整门课程的导览，按目录覆盖所有课程模块，重点解释模块关系与学习顺序。"
         else:
@@ -92,6 +90,7 @@ class ResourceCard(Shape):
     handout: Handout | None = None
     graph: GraphView | None = None
     video_id: UUID | None = None
+    practice_id: UUID | None = None
     completed: bool = False
 
 
@@ -133,7 +132,9 @@ STUDY_PROMPT = (
     "当用户说想学习一门课、一个知识点，或在已知课程中只回复章节名，例如『队列』，返回 resources 并给出教学方案。"
     "宽泛需求仍采用 overview，topic 为课程本身，outline 列出整门课的知识架构。画像用于安排学习顺序和推荐先看哪类资源，保留课程全貌。"
     "具体需求采用 topic，course 沿用当前相关课程，topic 保留当前知识点。outline 细化该主题，例子和难度结合本轮要求与相关画像。"
-    "用户只明确要部分资源时填 requested，对应 handout、graph、video。否则 requested 留空，系统会提供三类。"
+    "用户只明确要部分资源时填 requested，对应 handout、graph、video、practice。题单、做题或交互练习对应 practice。"
+    "否则 requested 留空，系统同时生成讲义、图谱、视频和题单。所有学科、课程主题和知识点均可编排题单。"
+    "改写同一学习需求时照常返回 resources。practice_plan 和 practice_demand 由系统设置，请留空。"
     "遇到不确定的错字或指代且会改变课程主题时返回 clarify，reply 提出一句确认问题。"
     "用户确认后按已确认知识点生成。对课程或知识点的具体追问，例如『队列在广度优先搜索里怎么用？』，仍返回 resources。"
     "问候、非学习闲聊、或明确表示只要文字答复时返回 answer。"
@@ -149,9 +150,51 @@ STUDY_PROMPT = (
 )
 
 
+def resolve_practice_turn(message: str, previous: CoursePlan | None) -> TrainingPlan | None:
+    practice = resolve_practice(message)
+    topic = re.sub(
+        r"我要|我想|帮我|给我|请|生成|练习题|简答题|主观题|交互练习|题单|训练|"
+        r"[0-9一二两三四五六七八九十]+\s*道|[\s的。！？!?]+", "", message,
+    )
+    if practice and course_key(topic) in {course_key(item) for item in (practice.title, *practice.modules, *practice.focus)}:
+        return practice
+    if topic or previous is None:
+        return None
+    return resolve_practice(f"{previous.topic} {message}", course=previous.course, overview=previous.scope == "overview")
+
+
+def training_from_course(plan: CoursePlan, demand: str = "") -> TrainingPlan:
+    topic = plan.topic
+    seed = resolve_practice(f"{topic} {demand}" if demand else topic, course=plan.course,
+                            overview=plan.scope == "overview")
+    if seed and course_key(topic) in {course_key(item) for item in (seed.title, *seed.modules, *seed.focus)}:
+        return seed
+    modules = plan.outline if plan.scope == "overview" else [topic]
+    return generated_plan(plan.course, topic, modules, plan.objectives, plan.learner_focus, demand)
+
+
 async def plan_turn(user_id: UUID, message: str, history: Sequence[tuple[str, str]], previous: CoursePlan | None) -> tuple[StudyDecision, int | None]:
-    profile_version, profile = await run_in_threadpool(profile_context, user_id, message, previous)
     normalized = "".join(message.split()).rstrip("。！!？?")
+    explicit_practice = re.search(r"题单|交互练习|练习题|简答题|主观题|(?:我要|我想|帮我|给我)训练", normalized)
+    number_of_questions = re.search(r"^(?:(?:给我|出|生成|来))?[0-9一二两三四五六七八九十]+道", normalized)
+    other_resources = re.search(
+        r"(?:只(?:生成|要|看|给我)?|不要|不需要|生成|制作|给我|用|画)(?:一份|一个|一张|一段)?"
+        r"(?:图文讲义|讲义|知识图谱|图谱|讲解视频|教学视频|视频(?=[、和与，且]|$)|动画|编程实操)",
+        normalized,
+    )
+    practice_only = bool((explicit_practice or number_of_questions) and not other_resources)
+    if practice_only:
+        practice = resolve_practice_turn(message, previous)
+        if practice:
+            profile_version, _ = await run_in_threadpool(profile_context, user_id, message, previous)
+            plan = CoursePlan(
+                course=practice.course, topic=practice.title, scope="overview" if practice.title == practice.course else "topic",
+                objectives=[f"检查{practice.title}的掌握情况"], outline=practice.modules if len(practice.modules) >= 2
+                else [practice.title, "错题复习"], learner_focus="根据独立作答安排练习",
+                example="结合题目解析复习", preferred="practice", requested=["practice"], practice_plan=practice,
+            )
+            return StudyDecision(action="resources", plan=plan, reply=f"为你准备一份{practice.title}题单。"), profile_version
+    profile_version, profile = await run_in_threadpool(profile_context, user_id, message, previous)
     overview = bool(re.fullmatch(r"(?:(?:我?(?:想要|想|要)|带我|帮我|请帮我|请)?(?:学习|学|复习)(?:一下)?)?数据结构(?:这门课)?", normalized))
     decision = await request_json(STUDY_PROMPT, {
         "message": message,
@@ -167,6 +210,22 @@ async def plan_turn(user_id: UUID, message: str, history: Sequence[tuple[str, st
         plan = decision.plan.model_copy(update={
             "course": "数据结构", "topic": "数据结构", "scope": "overview", "outline": list(DATA_STRUCTURES_OUTLINE),
         })
+        decision = decision.model_copy(update={"plan": plan})
+    plan = decision.plan
+    if plan:
+        network_training = resolve_practice(message, course=NETWORK)
+        if network_training and course_key(plan.topic) in {"tcp", "传输控制协议"}:
+            plan = plan.model_copy(update={"course": NETWORK, "topic": TCP, "scope": "topic"})
+        requested = list(plan.requested)
+        if practice_only:
+            requested = ["practice"]
+        elif not plan.requested or not (other_resources or explicit_practice or number_of_questions):
+            requested = list(RESOURCE_KINDS)
+        elif explicit_practice and "practice" not in requested:
+            requested.append("practice")
+        practice_plan = training_from_course(plan, message) if "practice" in requested else None
+        plan = plan.model_copy(update={"requested": requested, "practice_plan": practice_plan, "practice_demand": None,
+                                       "preferred": plan.preferred if plan.preferred in requested else requested[0]})
         decision = decision.model_copy(update={"plan": plan})
     return decision, profile_version
 
@@ -222,6 +281,7 @@ def read_bundle(bundle_id: UUID, user_id: UUID) -> ResourceBundle:
             handout=row.content if kind == "handout" else None,
             graph=row.content if kind == "graph" else None,
             video_id=row.lesson_job_id if kind == "video" and row.status == "succeeded" else None,
+            practice_id=row.content["id"] if kind == "practice" and row.content else None,
             completed=row.completed,
         ))
     return ResourceBundle(id=bundle_id, plan=job.plan, cards=cards)

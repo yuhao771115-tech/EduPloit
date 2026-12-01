@@ -6,6 +6,7 @@ import { WorkspaceHeader } from "./WorkspaceHeader";
 export const tutorPath = "/agents/course-tutor";
 export const englishPath = "/agents/english";
 export const algorithmPath = "/agents/algorithm";
+export const coursePracticePath = "/agents/course-practice";
 export const presentationPath = "/agents/presentation";
 export const imagePath = "/agents/image";
 export const diagramPath = "/agents/diagram";
@@ -15,6 +16,7 @@ export const knowledgeGraphPath = "/agents/knowledge-graph";
 
 const agents = [
   { name: "课程辅导智能体", mark: "课", color: "indigo", group: "study", path: tutorPath, description: "围绕课程资料答疑，生成带示意图和自测的讲义。" },
+  { name: "课程题目训练智能体", mark: "练", color: "teal", group: "study", path: coursePracticePath, description: "按课程和章节生成题单，提交答卷并查看解析。" },
   { name: "英语练习智能体", mark: "Aa", color: "teal", group: "study", path: englishPath, description: "用英语对话，转写录音，识别手写英文。" },
   { name: "算法练习智能体", mark: "{ }", color: "blue", group: "study", path: algorithmPath, description: "评估基础，按计划练题，提交代码并查看判题结果。" },
   { name: "知识点讲解视频智能体", mark: "讲", color: "teal", group: "study", path: lessonVideoPath, description: "选一位卡通助教，把代码和算法步骤讲成微课。" },

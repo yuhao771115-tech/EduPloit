@@ -107,7 +107,8 @@ class TopicAssessment(Shape):
     status: Literal["needs_review", "basic", "applied"]
     reason: ShortText
     quote: ShortText
-    message_id: UUID
+    message_id: UUID | None = None
+    attempt_id: UUID | None = None
     assessed_at: datetime
 
 

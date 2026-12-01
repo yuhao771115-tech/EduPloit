@@ -89,6 +89,8 @@ class CatalogTests(IsolatedAsyncioTestCase):
             result = await request_json("生成图谱", {"goal": "供给和需求"}, GraphDraft, 2400, stream=True)
         self.assertEqual(result, expected)
         self.assertTrue(complete.await_args.kwargs["stream"])
+        self.assertIn("JSON", complete.await_args.kwargs["messages"][0]["content"])
+        self.assertEqual(complete.await_args.kwargs["response_format"], {"type": "json_object"})
         stream.__aexit__.assert_awaited_once()
 
     async def test_read_timeout_retries_once_with_a_smaller_graph_and_same_goal(self) -> None:

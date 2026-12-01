@@ -5,8 +5,9 @@ import { assistantName, DemoApiError, demoRequest } from "./demoApi";
 import type { DemoAccount, Interview, Question } from "./demoApi";
 import { ProfilePage } from "./ProfilePage";
 import type { AcademicBackground, FeedbackPreference, InterviewAnswers } from "./ProfilePage";
-import { AgentToolsPage, algorithmPath, diagramPath, englishPath, imagePath, knowledgeGraphPath, lessonVideoPath, presentationPath, tutorPath, videoPath } from "./WorkspacePages";
+import { AgentToolsPage, algorithmPath, coursePracticePath, diagramPath, englishPath, imagePath, knowledgeGraphPath, lessonVideoPath, presentationPath, tutorPath, videoPath } from "./WorkspacePages";
 import { AlgorithmWorkspace } from "./AlgorithmWorkspace";
+import { CoursePracticeWorkspace } from "./CoursePracticeWorkspace";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { CustomAgentPages } from "./CustomAgentPages";
 import { customAgentsPath } from "./customAgents";
@@ -167,8 +168,8 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
 
   const isOnboarding = pathname === "/onboarding";
   const isCustomAgent = pathname === customAgentsPath || pathname.startsWith(`${customAgentsPath}/`);
-  if (!profile && !isOnboarding) return <Navigate replace to="/onboarding" />;
-  if (profile && !isOnboarding && !isCustomAgent && ![tutorPath, englishPath, algorithmPath, presentationPath, imagePath, diagramPath, videoPath, lessonVideoPath, knowledgeGraphPath].includes(pathname)
+  if (!profile && !isOnboarding && pathname !== coursePracticePath) return <Navigate replace to="/onboarding" />;
+  if (profile && !isOnboarding && !isCustomAgent && ![tutorPath, englishPath, algorithmPath, coursePracticePath, presentationPath, imagePath, diagramPath, videoPath, lessonVideoPath, knowledgeGraphPath].includes(pathname)
     && !sections.some(({ path }) => path === pathname)) {
     return <Navigate replace to="/profile" />;
   }
@@ -203,6 +204,7 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
       {pathname === tutorPath && <ChatWorkspace key="tutor" mode="tutor" onSessionExpired={onSessionExpired} />}
       {pathname === englishPath && <ChatWorkspace key="english" mode="english" onSessionExpired={onSessionExpired} />}
       {pathname === algorithmPath && <AlgorithmWorkspace username={account.username} onSessionExpired={onSessionExpired} />}
+      {pathname === coursePracticePath && <CoursePracticeWorkspace onSessionExpired={onSessionExpired} />}
       {pathname === imagePath && <MediaWorkspace key="image" kind="image" onSessionExpired={onSessionExpired} />}
       {pathname === diagramPath && <Suspense fallback={<p className="workspace profile-muted" role="status">正在加载绘图工作台…</p>}>
         <DiagramWorkspace onSessionExpired={onSessionExpired} />

@@ -217,7 +217,7 @@ export function ChatWorkspace(props: ChatProps) {
         context={custom ? "自定义智能体" : undefined}
         description={custom ? undefined : english ? "用文字、英语录音或手写英文照片开始对话。"
           : tutor ? "围绕知识点和课程资料提问，或生成可回看的图文讲义。"
-          : "输入课程或知识点，在对话中查看讲义、图谱和讲解视频。"}
+          : "输入课程或知识点，在对话中查看讲义、图谱、讲解视频和训练题单。"}
         actions={custom ? <>
           <Link className="secondary workspace-hero-link" to="/agents">返回智能体工具</Link>
           <Link className="secondary workspace-hero-link" to={`${agentPath(custom.id)}/settings${activeId ? `?thread=${encodeURIComponent(activeId)}` : ""}`}>编辑角色</Link>
