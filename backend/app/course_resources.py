@@ -3,6 +3,7 @@ from json import dumps
 import re
 from typing import Annotated, Literal
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import Field, StringConstraints, model_validator
@@ -14,8 +15,11 @@ from app import database
 from app.knowledge_graph import GraphView
 from app.learning_chat.handout import Handout
 from app.profile_demo.accounts import Account, require_account
+from app.profile_demo.activity import activity_view, course_key
+from app.profile_demo.chat_evidence import ChatObservation, GUIDANCE
 from app.profile_demo.models import Profile, Shape
 from app.profile_demo.qwen import request_json
+from app.profile_demo.suggestions import SuggestionDraft
 
 
 router = APIRouter(prefix="/api/profile-demo/course-resources", tags=["course-resources"])
@@ -65,6 +69,8 @@ class StudyDecision(Shape):
     action: Literal["answer", "clarify", "resources"]
     reply: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1100)]
     plan: CoursePlan | None = None
+    profile_suggestion: SuggestionDraft | None = None
+    profile_observation: ChatObservation | None = None
 
     @model_validator(mode="after")
     def check_plan(self) -> "StudyDecision":
@@ -86,28 +92,39 @@ class ResourceCard(Shape):
     handout: Handout | None = None
     graph: GraphView | None = None
     video_id: UUID | None = None
+    completed: bool = False
 
 
 class ResourceBundle(BundleReference):
     cards: list[ResourceCard]
 
 
-def profile_context(user_id: UUID) -> tuple[int | None, dict]:
+def profile_context(user_id: UUID, message: str, previous: CoursePlan | None) -> tuple[int | None, dict]:
     with database.get_engine().connect() as connection:
         row = connection.execute(text("""
             SELECT p.version, p.snapshot FROM learner_profiles l
             JOIN profile_versions p ON p.user_id = l.user_id AND p.version = l.current_version
             WHERE l.user_id = :user_id
         """), {"user_id": user_id}).one_or_none()
-    if row is None:
-        return None, {}
-    profile = Profile.model_validate({key: val for key, val in row.snapshot.items() if key in Profile.model_fields})
-    return row.version, {
-        "course_background": [item.model_dump(exclude_none=True) for item in profile.knowledge_base[:8]],
+        activity = activity_view(connection, user_id, ZoneInfo("UTC"))
+    profile = Profile.model_validate({key: val for key, val in row.snapshot.items() if key in Profile.model_fields}) if row else Profile()
+    matched = [course for course in activity.courses if course.key in course_key(message)
+               or (previous is not None and course_key(previous.course) == course.key)]
+    return row.version if row else None, {
+        "course_background": [item.model_dump(mode="json", exclude_none=True, exclude={"topic_assessments"})
+                              for item in profile.knowledge_base[:8]],
         "course_gaps": [item.model_dump(exclude={"evidence"}, exclude_none=True)
                         for item in profile.learning_difficulties.course_gaps[:8]],
+        "current_difficulties": [item.label for item in profile.learning_difficulties.current],
+        "recent_goals": [item.label for item in profile.learning_goals.recent],
+        "topic_assessments": [{"course": item.subject, "topic": assessment.topic, "status": assessment.status,
+                               "reason": assessment.reason}
+                              for item in profile.knowledge_base[:8] if course_key(item.subject) in {course.key for course in matched}
+                              for assessment in item.topic_assessments[:5]],
         "time": profile.learning_time.model_dump(exclude_none=True),
         "preferences": profile.resource_preferences.model_dump(exclude_none=True),
+        "observed_session_minutes": activity.usual_minutes,
+        "relevant_activity": [course.model_dump(include={"subject", "topics", "skills", "repeated_errors"}) for course in matched[:2]],
     }
 
 
@@ -120,13 +137,20 @@ STUDY_PROMPT = (
     "遇到不确定的错字或指代且会改变课程主题时返回 clarify，reply 提出一句确认问题。"
     "用户确认后按已确认知识点生成。对课程或知识点的具体追问，例如『队列在广度优先搜索里怎么用？』，仍返回 resources。"
     "问候、非学习闲聊、或明确表示只要文字答复时返回 answer。"
-    "本轮明确要求优先。画像中的课程基础是用户自述，缺少信息时保留未知。reply 用简洁文字说明本轮学习内容，"
+    "本轮明确要求优先。画像中的课程基础是用户自述，相关活动的 topics 是接触记录，skills 是实测样本。"
+    "observed_session_minutes 是平台观察到的分段参考，已确认的学习预算优先。"
+    "只有当前消息明确表达个人画像的持续变化时才填写 profile_suggestion，否则留空。近期学习目标使用 profile_observation.goals。"
+    "只提出一项建议，quote 必须包含完整限定语并逐字取自当前消息，时间用用户原句，resource 的 value 选图文讲义、知识图谱、讲解视频之一。"
+    "feedback 的 value 选先给提示、指出错因、分步讲解之一。具体课程的当次任务、临时需求和普通提问不生成画像建议。"
+    "reply 用简洁文字说明本轮学习内容，"
     "生成状态与资源卡由系统展示。只返回 JSON，不声称读过未提供的教材。"
+    "按下列规则填写 profile_observation。即使 action 为 answer，明确的课程学习或备考陈述仍可记录。"
+    + GUIDANCE
 )
 
 
 async def plan_turn(user_id: UUID, message: str, history: Sequence[tuple[str, str]], previous: CoursePlan | None) -> tuple[StudyDecision, int | None]:
-    profile_version, profile = await run_in_threadpool(profile_context, user_id)
+    profile_version, profile = await run_in_threadpool(profile_context, user_id, message, previous)
     normalized = "".join(message.split()).rstrip("。！!？?")
     overview = bool(re.fullmatch(r"(?:(?:我?(?:想要|想|要)|带我|帮我|请帮我|请)?(?:学习|学|复习)(?:一下)?)?数据结构(?:这门课)?", normalized))
     decision = await request_json(STUDY_PROMPT, {
@@ -136,7 +160,7 @@ async def plan_turn(user_id: UUID, message: str, history: Sequence[tuple[str, st
         "confirmed_overview": "数据结构" if overview else None,
         "course_outline": DATA_STRUCTURES_OUTLINE if overview else None,
         "learner": profile,
-    }, StudyDecision, 1300, timeout_seconds=20, stream=True)
+    }, StudyDecision, 1800, timeout_seconds=20, stream=True)
     if overview:
         if decision.plan is None:
             raise HTTPException(502, "课程导览暂未生成，学习需求已保留，可以重试。")
@@ -178,10 +202,13 @@ def read_bundle(bundle_id: UUID, user_id: UUID) -> ResourceBundle:
         if job is None:
             raise HTTPException(404, "未找到这组学习资源。")
         rows = connection.execute(text("""
-            SELECT i.resource_type, i.status, i.error_code, i.lesson_job_id, v.status AS video_stage, r.content
+            SELECT i.resource_type, i.status, i.error_code, i.lesson_job_id, v.status AS video_stage, r.content,
+                   completion.bundle_id IS NOT NULL AS completed
             FROM generation_job_items i
             LEFT JOIN lesson_video_jobs v ON v.id = i.lesson_job_id AND v.user_id = i.user_id
             LEFT JOIN learning_resources r ON r.job_item_id = i.id AND r.status = 'published'
+            LEFT JOIN study_resource_completions completion ON completion.bundle_id = i.job_id
+                AND completion.user_id = i.user_id AND completion.resource_type = i.resource_type
             WHERE i.job_id = :job AND i.user_id = :user_id
         """), {"job": bundle_id, "user_id": user_id}).all()
     records = {row.resource_type: row for row in rows}
@@ -195,6 +222,7 @@ def read_bundle(bundle_id: UUID, user_id: UUID) -> ResourceBundle:
             handout=row.content if kind == "handout" else None,
             graph=row.content if kind == "graph" else None,
             video_id=row.lesson_job_id if kind == "video" and row.status == "succeeded" else None,
+            completed=row.completed,
         ))
     return ResourceBundle(id=bundle_id, plan=job.plan, cards=cards)
 

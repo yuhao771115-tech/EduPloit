@@ -3,12 +3,15 @@ from dataclasses import dataclass, field
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from starlette.concurrency import run_in_threadpool
 
+from app import database
 from app.profile_demo import onboarding_store
 from app.profile_demo.accounts import Account, current_account, require_account, router as account_router
+from app.profile_demo.activity import course_key, router as activity_router
 from app.profile_demo.assessment import Assessment
+from app.profile_demo.chat_profile import sync_chat_profile
 from app.profile_demo.models import (
     INTERVIEW_DIMENSIONS,
     AcademicBackground,
@@ -22,11 +25,14 @@ from app.profile_demo.models import (
 )
 from app.profile_demo.qwen import generate_profile, next_question
 from app.profile_demo.practice import read_assessment, router as practice_router
+from app.profile_demo.suggestions import router as suggestions_router
 
 
 router = APIRouter(prefix="/api/profile-demo", tags=["profile-demo"])
 router.include_router(account_router)
 router.include_router(practice_router)
+router.include_router(activity_router)
+router.include_router(suggestions_router)
 MAX_TURNS = len(INTERVIEW_DIMENSIONS)
 OptionalAccount = Annotated[Account | None, Depends(current_account)]
 SignedInAccount = Annotated[Account, Depends(require_account)]
@@ -60,13 +66,16 @@ class AccountView(Shape):
 
 @router.get("/me")
 def account_view(account: SignedInAccount) -> AccountView:
-    saved = onboarding_store.get_onboarding(account.id)
+    with database.get_engine().begin() as connection:
+        saved = onboarding_store.read_interview(connection, account.id)
+        if saved and saved.view.profile is not None and sync_chat_profile(connection, account.id):
+            saved = onboarding_store.read_interview(connection, account.id)
     return AccountView(username=account.username, interview=saved.view if saved else None)
 
 
 @router.get("/assessment")
-def learning_assessment(account: SignedInAccount) -> Assessment:
-    return read_assessment(account.id)
+def learning_assessment(account: SignedInAccount, course: Annotated[str | None, Query(max_length=80)] = None) -> Assessment:
+    return read_assessment(account.id, course_key(course) if course else None)
 
 
 def get_interview(session_id: UUID) -> Interview:

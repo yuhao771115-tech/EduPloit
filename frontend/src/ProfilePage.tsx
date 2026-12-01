@@ -1,8 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { Link } from "react-router";
+import { DemoApiError, demoRequest } from "./demoApi";
 import { LearningAssessment } from "./LearningAssessment";
+import { ProfileSuggestion } from "./ProfileSuggestion";
+import type { Suggestion } from "./ProfileSuggestion";
 import { WorkspaceHeader } from "./WorkspaceHeader";
+import type { StudyActivity } from "./studyActivity";
+import { resourceNames } from "./studyActivity";
 
 type NullableText = string | null;
 type SelfReportedLevel = "entry" | "basic" | "proficient" | "advanced";
@@ -12,6 +17,10 @@ type Course = {
   subject: string;
   stage: NullableText;
   self_reported_level?: SelfReportedLevel | null;
+  mastery?: {
+    level: "entry" | "basic";
+    basis: "learning_activity" | "demonstrated";
+  } | null;
   studied_topics: string[];
   next_topic: NullableText;
 };
@@ -21,11 +30,15 @@ export type InterviewProfile = {
   schema_version: number;
   academic_background: AcademicBackground;
   knowledge_base: Course[];
-  learning_goals: { selected: string[]; current_courses: string[]; priority: NullableText; other: NullableText };
+  learning_goals: {
+    selected: string[]; current_courses: string[]; priority: NullableText; other: NullableText;
+    recent?: { key: string; label: string; quote: string; updated_at: string }[];
+  };
   learning_difficulties: {
     selected: string[];
     example: NullableText;
     course_gaps: { subject: string; topic: NullableText; blocker: NullableText; evidence: Quote }[];
+    current?: { key: string; label: string; kind: "difficulty" | "preparation"; quote: string; updated_at: string }[];
   };
   learning_time: { minutes: number | null; period: NullableText; uncertain: boolean };
   resource_preferences: { formats: string[]; first_choice: NullableText; other: NullableText };
@@ -81,17 +94,19 @@ const legacyStageLevels = new Map<string | null, SelfReportedLevel>([
   ["进阶", "advanced"],
 ]);
 const visibleCourses = 8;
+const levelOrder = { unassessed: 0, entry: 1, basic: 2, proficient: 3, advanced: 4 } as const;
 
 function CourseTags({ courses }: { courses: Course[] }) {
   return (
     <ul className="profile-tags" aria-label="课程">
-      {courses.map(({ subject, stage, self_reported_level }, index) => {
+      {courses.map(({ subject, stage, self_reported_level, mastery }, index) => {
         const reportedLevel = self_reported_level === undefined ? legacyStageLevels.get(stage) : self_reported_level;
-        const level = reportedLevel ?? "unassessed";
-        const status = level === "unassessed" ? masteryLabels[level] : `${masteryLabels[level]}（自述）`;
+        const useObserved = mastery && levelOrder[mastery.level] >= levelOrder[reportedLevel ?? "unassessed"];
+        const level = useObserved ? mastery.level : reportedLevel ?? "unassessed";
+        const source = useObserved ? (mastery.basis === "demonstrated" ? "作答评估" : "学习记录") : reportedLevel ? "自述" : null;
         return (
           <li className={`profile-tag mastery-${level}`} key={`${subject}-${index}`} title={stage ?? undefined}>
-            {subject}<span className="course-level">{status}</span>
+            {subject}<span className="course-level">{masteryLabels[level]}{source && <small>（{source}）</small>}</span>
           </li>
         );
       })}
@@ -114,9 +129,13 @@ function KnowledgeTags({ courses }: { courses: Course[] }) {
           <CourseTags courses={courses.slice(visibleCourses)} />
         </details>
       )}
-      <p className="profile-muted mastery-note">建档等级来自自述。待评估表示目前还没有足够信息定级。</p>
+      <p className="profile-muted mastery-note">课程标签会随对话、资料学习和独立作答更新。</p>
     </>
   );
+}
+
+function formatStudyTime(seconds: number) {
+  return seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分钟`;
 }
 
 const backgroundFields = [
@@ -237,17 +256,80 @@ function FeedbackPreferenceForm({ preference, busy, onSave }: {
   );
 }
 
-export function ProfilePage({ profile, answers, error, busy, onSaveBackground, onSaveFeedback }: {
+export function ProfilePage({ profile, answers, error, busy, onSaveBackground, onSaveFeedback, onSessionExpired, onProfileUpdated }: {
   profile: InterviewProfile;
   answers: InterviewAnswers;
   error: string;
   busy: boolean;
   onSaveBackground: SaveBackground;
   onSaveFeedback: SaveFeedback;
+  onSessionExpired: () => void;
+  onProfileUpdated: () => void;
 }) {
+  const [activity, setActivity] = useState<StudyActivity | null>(null);
+  const [activityError, setActivityError] = useState(false);
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [prefError, setPrefError] = useState("");
+  const [savingPreference, setSavingPreference] = useState(false);
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  useEffect(() => {
+    const controller = new AbortController();
+    let activityRequest: AbortController | undefined;
+    function loadActivity() {
+      activityRequest?.abort();
+      const request = new AbortController();
+      activityRequest = request;
+      void demoRequest<StudyActivity>(`/profile-activity?timezone=${encodeURIComponent(timezone)}`, "GET", undefined, request.signal)
+        .then((value) => {
+          if (request.signal.aborted) return;
+          setActivity(value);
+          setActivityError(false);
+        }).catch((reason) => {
+          if (request.signal.aborted) return;
+          if (reason instanceof DemoApiError && reason.status === 401) onSessionExpired();
+          else setActivityError(true);
+        });
+    }
+    function refreshVisible() {
+      if (document.visibilityState === "visible") loadActivity();
+    }
+    loadActivity();
+    document.addEventListener("visibilitychange", refreshVisible);
+    void demoRequest<Suggestion[]>("/profile-suggestions", "GET", undefined, controller.signal)
+      .then((value) => { if (!controller.signal.aborted) setSuggestions(value.filter((item) => item.status === "pending")); })
+      .catch((reason) => {
+        if (!controller.signal.aborted && reason instanceof DemoApiError && reason.status === 401) onSessionExpired();
+      });
+    return () => {
+      activityRequest?.abort();
+      controller.abort();
+      document.removeEventListener("visibilitychange", refreshVisible);
+    };
+  }, [timezone, onSessionExpired]);
+
+  async function confirmResource() {
+    const kind = activity?.suggested_resource;
+    if (!kind || savingPreference) return;
+    setSavingPreference(true);
+    setPrefError("");
+    try {
+      await demoRequest(`/profile-activity/preferred-resource?timezone=${encodeURIComponent(timezone)}`, "POST", { kind });
+      setActivity((data) => data && { ...data, suggested_resource: null });
+      onProfileUpdated();
+    } catch (reason) {
+      if (reason instanceof DemoApiError && reason.status === 401) onSessionExpired();
+      else setPrefError(reason instanceof Error ? reason.message : "暂时无法保存资源偏好。");
+    } finally {
+      setSavingPreference(false);
+    }
+  }
   const { academic_background: background, learning_goals: goals, learning_difficulties: difficulties } = profile;
+  const recentGoals = goals.recent ?? [];
   const { learning_time: time, resource_preferences: preferences, application_interests: interests } = profile;
-  const difficultyTags = shortLabels([...difficulties.selected, ...difficulties.course_gaps.map((gap) => gap.blocker)]);
+  const currentDifficulties = difficulties.current ?? [];
+  const difficultyTags = shortLabels([...difficulties.selected, ...difficulties.course_gaps.map((gap) =>
+    gap.blocker ?? gap.topic ?? gap.subject), difficulties.example]);
+  const visibleDifficulties = difficultyTags.slice(0, 5 - currentDifficulties.length);
   const preferenceTags = shortLabels([preferences.first_choice, ...preferences.formats]);
   const identity = [background.major, background.year].filter(Boolean).join(" · ");
   const hasDuration = time.minutes !== null && time.period !== null;
@@ -256,8 +338,8 @@ export function ProfilePage({ profile, answers, error, busy, onSaveBackground, o
     : "时长不固定";
   const recorded = {
     knowledge_base: profile.knowledge_base.length > 0,
-    learning_goals: Boolean(goals.selected.length || goals.current_courses.length || goals.priority || goals.other),
-    learning_difficulties: difficultyTags.length > 0,
+    learning_goals: Boolean(recentGoals.length || goals.selected.length || goals.current_courses.length || goals.priority || goals.other),
+    learning_difficulties: currentDifficulties.length > 0 || visibleDifficulties.length > 0,
     learning_time: hasDuration || time.uncertain,
     resource_preferences: preferenceTags.length > 0,
     application_interests: Boolean(interests.themes.length || interests.other),
@@ -277,11 +359,16 @@ export function ProfilePage({ profile, answers, error, busy, onSaveBackground, o
 
       <section id="learning-status" className="profile-section" aria-labelledby="status-title">
         <h2 id="status-title">学习状态</h2>
-        <LearningAssessment />
+        <LearningAssessment courses={activity?.courses ?? []} />
       </section>
 
       <section id="profile-dimensions" className="profile-section" aria-labelledby="dimensions-title">
         <h2 id="dimensions-title">画像详情</h2>
+        {suggestions.length > 0 && <details className="card">
+          <summary>待确认的画像建议</summary>
+          {suggestions.map((item) => <ProfileSuggestion key={item.id} suggestion={item}
+            onSessionExpired={onSessionExpired} onAccepted={onProfileUpdated} />)}
+        </details>}
         <div className="profile-dimension-grid">
           <DimensionCard id="profile-background" title="学业背景">
             <BackgroundForm background={background} busy={busy} onSave={onSaveBackground} />
@@ -292,6 +379,13 @@ export function ProfilePage({ profile, answers, error, busy, onSaveBackground, o
           </DimensionCard>
 
           <DimensionCard id="profile-goals" title="近期学习目标" evolving>
+            {recentGoals.length > 0 && <ul className="observed-courses">{recentGoals.map((goal) => (
+              <li key={goal.key}><details>
+                <summary>{goal.label}</summary>
+                <p>「{goal.quote}」</p>
+                <time className="profile-muted" dateTime={goal.updated_at}>{new Date(goal.updated_at).toLocaleDateString("zh-CN")}</time>
+              </details></li>
+            ))}</ul>}
             {goals.selected.length > 0 && <div className="profile-field"><h4>当前目标</h4><Tags items={goals.selected} priority={goals.priority} /></div>}
             {goals.current_courses.length > 0 && <div className="profile-field"><h4>想补的课程</h4><Tags items={goals.current_courses} priority={goals.priority} /></div>}
             {goals.other && <div className="profile-field"><h4>目标补充</h4><Tags items={[goals.other]} /></div>}
@@ -299,17 +393,41 @@ export function ProfilePage({ profile, answers, error, busy, onSaveBackground, o
           </DimensionCard>
 
           <DimensionCard id="profile-difficulties" title="学习困难" evolving>
-            {recorded.learning_difficulties ? <Tags items={difficultyTags} /> : missing("learning_difficulties")}
+            {currentDifficulties.length > 0 && <ul className="observed-courses">{currentDifficulties.map((item) => (
+              <li key={item.key}><details>
+                <summary>{item.label}</summary>
+                <p>「{item.quote}」</p>
+                <time className="profile-muted" dateTime={item.updated_at}>{new Date(item.updated_at).toLocaleDateString("zh-CN")}</time>
+              </details></li>
+            ))}</ul>}
+            {visibleDifficulties.length > 0 && <Tags items={visibleDifficulties} />}
+            {!recorded.learning_difficulties && missing("learning_difficulties")}
           </DimensionCard>
 
           <DimensionCard id="profile-time" title="学习时间">
+            {activityError && <p className="error" role="status">暂时无法读取学习时长。</p>}
             {recorded.learning_time ? (
-              <dl className="profile-facts"><div><dt>常规时长</dt><dd>{duration}</dd></div></dl>
+              <dl className="profile-facts"><div><dt>本人设定</dt><dd>{duration}</dd></div></dl>
             ) : missing("learning_time")}
+            {activity && <dl className="profile-facts">
+              <div><dt>近 7 天有效学习</dt><dd>{formatStudyTime(activity.seconds_7d)}</dd></div>
+              <div><dt>近 28 天</dt><dd>{formatStudyTime(activity.seconds_28d)} · {activity.days_28d} 天</dd></div>
+              {activity.usual_minutes !== null && <div><dt>观察到的单次节奏</dt><dd>约 {activity.usual_minutes} 分钟</dd></div>}
+            </dl>}
           </DimensionCard>
 
           <DimensionCard id="profile-preferences" title="资源偏好">
             {recorded.resource_preferences ? <Tags items={preferenceTags} /> : missing("resource_preferences")}
+            {activity && Object.keys(activity.choices).length > 0 && <dl className="profile-facts">
+              {Object.entries(resourceNames).map(([kind, label]) => <div key={kind}>
+                <dt>{label}</dt><dd>近 28 天主动选择 {activity.choices[kind as keyof typeof resourceNames] ?? 0} 次</dd>
+              </div>)}
+            </dl>}
+            {activity?.suggested_resource && preferences.first_choice !== resourceNames[activity.suggested_resource] &&
+              <button className="secondary" type="button" disabled={savingPreference} onClick={() => void confirmResource()}>
+                设为首选{resourceNames[activity.suggested_resource]}
+              </button>}
+            {prefError && <p className="error" role="alert">{prefError}</p>}
           </DimensionCard>
 
           <DimensionCard id="profile-interests" title="应用兴趣">

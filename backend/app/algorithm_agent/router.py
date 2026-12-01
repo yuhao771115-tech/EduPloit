@@ -16,6 +16,7 @@ from app.algorithm_agent.judge import MAX_CODE, Result, grade
 from app.algorithm_agent.reassessment import CONCEPTS, EXERCISE_TOPICS, choose_checkpoint
 from app.learning_chat.model import generate_reply
 from app.profile_demo.accounts import Account, require_account
+from app.profile_demo.chat_profile import sync_chat_profile
 
 
 router = APIRouter(prefix="/api/profile-demo/algorithm", tags=["algorithm-agent"])
@@ -36,6 +37,7 @@ class AssessmentInput(BaseModel):
 
 class Submission(BaseModel):
     code: Source
+    assess: bool = Field(default=False, strict=True)
 
 
 class Exchange(BaseModel):
@@ -380,6 +382,33 @@ def save_result(connection: Connection, user_id: UUID, key: str, code: str, resu
             "payload": json.dumps(payload, ensure_ascii=False), "score": result.passed, "maximum": result.total, "accepted": accepted})
 
 
+def record_practice_evidence(connection: Connection, user_id: UUID, problem_id: str, problem: Problem, result: Result) -> bool:
+    return connection.scalar(text("""
+        INSERT INTO learning_attempts (user_id, request_id, answer_payload, score, maximum_score, skill_key,
+            rubric_version, assessment_axis, first_independent_attempt, evaluated_at)
+        SELECT :owner, :request, jsonb_build_object('problem_id', CAST(:problem AS text)),
+            :passed, :total, :skill, 'algorithm-practice-v1', 'practical_application', true, now()
+        WHERE NOT EXISTS (
+            SELECT 1 FROM learning_attempts WHERE user_id = :owner AND task_id IS NULL AND request_id = ANY(:previous)
+        ) AND NOT EXISTS (
+            SELECT 1 FROM algorithm_problem_assistance WHERE user_id = :owner AND problem_id = :problem
+        )
+        ON CONFLICT (user_id, request_id) WHERE task_id IS NULL DO NOTHING
+        RETURNING true
+    """), {"owner": user_id, "request": record_id(f"practice-assessment:{problem_id}"), "problem": problem_id,
+           "passed": result.passed, "total": result.total, "skill": f"算法·{problem.topic}",
+           "previous": [record_id(practice_key(language, problem_id)) for language in LANGUAGE_NAMES]}) is True
+
+
+def record_assistance(user_id: UUID, problem_id: str) -> None:
+    with database.get_engine().begin() as connection:
+        lock_round(connection, user_id)
+        connection.execute(text("""
+            INSERT INTO algorithm_problem_assistance (user_id, problem_id) VALUES (:owner, :problem)
+            ON CONFLICT DO NOTHING
+        """), {"owner": user_id, "problem": problem_id})
+
+
 @router.post("/problems/{problem_id}/submissions")
 def submit(problem_id: str, data: Submission, account: SignedInAccount, language: Language = "python") -> dict:
     problem, _, _ = practice_problem(problem_id, language, account.id)
@@ -387,8 +416,12 @@ def submit(problem_id: str, data: Submission, account: SignedInAccount, language
         raise HTTPException(422, "请先在编辑器中输入代码。")
     result = grade(problem, data.code)
     with database.get_engine().begin() as connection:
+        lock_round(connection, account.id)
+        counted = data.assess and record_practice_evidence(connection, account.id, problem_id, problem, result)
         completed = save_result(connection, account.id, practice_key(language, problem_id), data.code, result)
-    return {"latest": result, "completed": completed}
+        if counted:
+            sync_chat_profile(connection, account.id)
+    return {"latest": result, "completed": completed, "assessment_recorded": counted}
 
 
 @router.post("/problems/{problem_id}/chat")
@@ -406,4 +439,5 @@ async def chat(problem_id: str, data: ChatInput, account: SignedInAccount, langu
         "study", json.dumps(context, ensure_ascii=False),
         [(item.question, item.answer) for item in data.history], [], additional_instructions=TUTOR_INSTRUCTIONS,
     )
+    await run_in_threadpool(record_assistance, account.id, problem_id)
     return {"reply": reply}

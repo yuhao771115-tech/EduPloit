@@ -76,6 +76,14 @@
 .course-resource-card > p { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
 .course-resource-card > button { grid-column: 1 / -1; min-height: 32px; padding: 3px 8px; font-size: 13px; }
 .course-refresh { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+.course-activity-note { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 8px; color: var(--muted); font-size: 13px; }
+.course-activity-note a { color: var(--accent-hover); font-weight: 650; }
+.resource-viewer-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.resource-viewer-actions .error { margin: 0; font-size: 13px; }
+.profile-suggestion { max-width: 560px; margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #f7f8fd; }
+.profile-suggestion h3 { font-size: 15px; }
+.profile-suggestion blockquote { margin: 5px 0; color: var(--muted); font-size: 13px; }
+.profile-suggestion-actions { display: flex; gap: 10px; }
 .course-viewer-graph { width: min(1300px, calc(100% - 28px)); }
 .course-viewer .handout-toolbar h2 { font-size: 16px; }
 .course-viewer .kg-workspace { padding: 12px; }

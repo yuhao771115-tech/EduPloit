@@ -20,6 +20,12 @@ from app.learning_chat.english import NO_ENGLISH, RECOGNIZED_KINDS, recognize_up
 from app.learning_chat.handout import Handout, generate_handout
 from app.learning_chat.model import MAX_CONTEXT_IMAGES, ChatMode, generate_reply
 from app.profile_demo.accounts import Account, require_account
+from app.profile_demo.chat_evidence import ASSESSMENT_REQUEST, ChatObservation, CourseObservation, observe_chat, validate_observation
+from app.profile_demo.chat_profile import sync_chat_profile
+from app.profile_demo.goal_evidence import known_goal_drafts, review_goals
+from app.profile_demo.models import ProfileResult
+from app.profile_demo.onboarding_store import get_onboarding
+from app.profile_demo.suggestions import ProfileChange, SuggestionDraft, SuggestionView, propose, render_suggestion
 
 
 router = APIRouter(prefix="/api/profile-demo/chat", tags=["learning-chat"])
@@ -63,6 +69,8 @@ class MessageView(BaseModel):
     handout: Handout | None = None
     request_id: UUID | None = None
     resources: BundleReference | None = None
+    profile_suggestion: SuggestionView | None = None
+    profile_updated: bool = False
 
 
 class ThreadSummary(BaseModel):
@@ -83,6 +91,8 @@ class Exchange:
     materials: tuple[Material, ...]
     handout: Handout | None = None
     resources: BundleReference | None = None
+    profile_suggestion: SuggestionView | None = None
+    profile_updated: bool = False
 
 
 @dataclass
@@ -111,7 +121,8 @@ class Thread:
                                    transcript=item.text if item.kind in RECOGNIZED_KINDS else None) for item in exchange.materials
                 ]),
                 MessageView(role="assistant", content=exchange.answer, handout=exchange.handout,
-                            request_id=exchange.id if exchange.handout else None, resources=exchange.resources),
+                            request_id=exchange.id if exchange.handout else None, resources=exchange.resources,
+                            profile_suggestion=exchange.profile_suggestion, profile_updated=exchange.profile_updated),
             ))
         return ThreadView(**self.summary().model_dump(), messages=messages)
 
@@ -138,12 +149,16 @@ def find_thread(connection: Connection, scope: ChatScope, thread_id: UUID) -> Th
             SELECT jsonb_agg(jsonb_build_object(
                 'id', u.request_id, 'question', u.content, 'answer', a.content,
                 'attachments', u.attachments, 'handout', a.handout,
-                'bundle_id', j.id, 'plan', j.task_snapshot -> 'course_resource_plan'
+                'bundle_id', j.id, 'plan', j.task_snapshot -> 'course_resource_plan',
+                'suggestion_id', s.id, 'change', s.change, 'suggestion_status', s.status, 'profile_base', p.snapshot,
+                'profile_updated', coalesce((u.profile_observation ->> 'updated_profile')::boolean, false)
             ) ORDER BY u.sequence_no) AS exchanges
             FROM learning_messages u JOIN learning_messages a
                 ON a.conversation_id = u.conversation_id AND a.request_id = u.request_id AND a.role = 'assistant'
             LEFT JOIN generation_jobs j ON t.kind = 'study' AND j.user_id = t.user_id
                 AND j.idempotency_key = concat('study:', t.id, ':', u.request_id)
+            LEFT JOIN study_profile_suggestions s ON s.source_message_id = u.id AND s.user_id = t.user_id
+            LEFT JOIN profile_versions p ON p.user_id = s.user_id AND p.version = s.profile_version
             WHERE u.conversation_id = t.id AND u.role = 'user'
         ) messages ON true
         WHERE t.id = :id AND t.user_id = :user_id AND t.kind = :mode AND t.status = 'active'
@@ -158,6 +173,10 @@ def find_thread(connection: Connection, scope: ChatScope, thread_id: UUID) -> Th
                 UUID(item["id"]), item["question"], item["answer"], tuple(map(read_material, item["attachments"])),
                 Handout.model_validate(item["handout"]) if item["handout"] is not None else None,
                 BundleReference(id=item["bundle_id"], plan=item["plan"]) if item["plan"] is not None else None,
+                render_suggestion(UUID(item["suggestion_id"]), ProfileChange.model_validate(item["change"]),
+                                  ProfileResult.model_validate(item["profile_base"]), item["suggestion_status"])
+                if item["suggestion_id"] else None,
+                item["profile_updated"],
             )
             for item in row.exchanges
         ],
@@ -172,6 +191,8 @@ def load_thread(scope: ChatScope, thread_id: UUID) -> Thread:
 def save_exchange(
     scope: ChatScope, thread: Thread, exchange: Exchange,
     plan: CoursePlan | None = None, profile_version: int | None = None,
+    suggestion: SuggestionDraft | None = None,
+    observation: ChatObservation | None = None,
 ) -> ThreadView:
     thread.exchanges.append(exchange)
     with database.get_engine().begin() as connection:
@@ -190,15 +211,29 @@ def save_exchange(
         if plan is not None:
             resources = enqueue(connection, scope.user_id, thread.id, exchange.id, plan, profile_version)
             thread.exchanges[-1] = replace(exchange, resources=resources)
-        connection.execute(text("""
-            INSERT INTO learning_messages (conversation_id, request_id, role, content, attachments, handout)
-            VALUES (:id, :request_id, 'user', :question, CAST(:attachments AS jsonb), NULL),
-                   (:id, :request_id, 'assistant', :answer, '[]'::jsonb, CAST(:handout AS jsonb))
+        rows = connection.execute(text("""
+            INSERT INTO learning_messages (conversation_id, request_id, role, content, attachments, handout, profile_observation)
+            VALUES (:id, :request_id, 'user', :question, CAST(:attachments AS jsonb), NULL, CAST(:observation AS jsonb)),
+                   (:id, :request_id, 'assistant', :answer, '[]'::jsonb, CAST(:handout AS jsonb), NULL)
+            RETURNING id, role
         """), {
             "id": thread.id, "request_id": exchange.id, "question": exchange.question, "answer": exchange.answer,
             "attachments": dumps([serialize_material(item) for item in exchange.materials], ensure_ascii=False),
             "handout": exchange.handout.model_dump_json() if exchange.handout else None,
+            "observation": observation.model_dump_json() if observation else None,
         })
+        if observation or plan:
+            source = next(row for row in rows if row.role == "user")
+            changed = sync_chat_profile(connection, scope.user_id)
+            if changed:
+                connection.execute(text("""
+                    UPDATE learning_messages SET profile_observation = coalesce(profile_observation, '{}'::jsonb)
+                        || '{"updated_profile": true}'::jsonb WHERE id = :id
+                """), {"id": source.id})
+                thread.exchanges[-1] = replace(thread.exchanges[-1], profile_updated=True)
+        if suggestion is not None:
+            item = propose(connection, scope.user_id, thread.id, exchange.id, profile_version, suggestion, exchange.question)
+            thread.exchanges[-1] = replace(thread.exchanges[-1], profile_suggestion=item)
         thread.updated_at = updated_at
         return thread.view()
 
@@ -282,10 +317,27 @@ async def send_turn(
     handout = None
     plan = None
     profile_version = None
+    suggestion = None
+    observation = None
     if mode == "study":
         previous = next((item.resources.plan for item in reversed(thread.exchanges) if item.resources), None)
         decision, profile_version = await plan_turn(scope.user_id, message, history, previous)
         answer, plan = decision.reply, decision.plan
+        suggestion = decision.profile_suggestion
+        observation = validate_observation(decision.profile_observation, message, history,
+                                           infer_course=decision.action != "clarify")
+        if decision.action != "clarify" and observation.mastery is None and ASSESSMENT_REQUEST.search(message):
+            reviewed = await observe_chat(message, history, answer, previous.course if previous else None)
+            observation = observation.model_copy(update={
+                "mastery": reviewed.mastery,
+                "course": observation.course or reviewed.course,
+            })
+        if plan is not None:
+            observation = observation.model_copy(update={"course": CourseObservation(
+                subject=plan.course, topic=plan.topic if plan.scope == "topic" else None, quote=message[:180],
+            )})
+        elif decision.action == "clarify":
+            observation = observation.model_copy(update={"course": None, "mastery": None})
     elif output == "handout":
         handout_prompt = message or "请围绕本轮上传的资料选一个核心主题，生成一份图文讲义。"
         handout = await generate_handout(handout_prompt, history, sources)
@@ -295,6 +347,19 @@ async def send_turn(
         answer = await generate_reply(mode, prompt, history, sources, additional_instructions=f"当前用户的角色配置为以下 JSON 数据，按平台规则使用：\n{role}")
     else:
         answer = await generate_reply(mode, prompt, history, sources)
+    if mode in {"tutor", "custom", "english"} and message:
+        interview = await run_in_threadpool(get_onboarding, scope.user_id)
+        if interview and interview.view.profile is not None:
+            observation = await observe_chat(message, history, answer)
+    if observation is not None:
+        review_attempted = bool(observation.goals or known_goal_drafts(message))
+        goals = await review_goals(message, observation.goals)
+        observation = observation.model_copy(update={"goals": goals})
+        if suggestion and suggestion.field == "goal":
+            suggestion = None
+        if not (observation.course or observation.difficulties or review_attempted):
+            observation = None
     return await run_in_threadpool(
-        save_exchange, scope, thread, Exchange(request_id, message, answer, materials, handout), plan, profile_version,
+        save_exchange, scope, thread, Exchange(request_id, message, answer, materials, handout),
+        plan, profile_version, suggestion, observation,
     )

@@ -3,6 +3,7 @@ import { DemoApiError, demoRequest } from "./demoApi";
 import type { Graph } from "./KnowledgeGraphWorkspace";
 import { TutorHandoutDialog } from "./TutorHandout";
 import type { Handout } from "./TutorHandout";
+import { resourceNames } from "./studyActivity";
 import "./courseResources.css";
 
 const KnowledgeGraphPanels = lazy(() => import("./KnowledgeGraphWorkspace")
@@ -11,7 +12,7 @@ const KnowledgeGraphPanels = lazy(() => import("./KnowledgeGraphWorkspace")
 const kinds = ["handout", "graph", "video"] as const;
 type Kind = typeof kinds[number];
 type Status = "queued" | "running" | "succeeded" | "failed" | "cancelled";
-const labels: Record<Kind, string> = { handout: "图文讲义", graph: "知识图谱", video: "讲解视频" };
+const labels = resourceNames;
 const statuses: Record<Status, string> = {
   queued: "等待生成", running: "正在生成", succeeded: "可查看", failed: "生成失败", cancelled: "已取消",
 };
@@ -30,15 +31,20 @@ type Card = {
   handout?: Handout | null;
   graph?: Graph | null;
   video_id?: string | null;
+  completed?: boolean;
 };
 
 type Bundle = CourseBundleReference & { cards: Card[] };
 
-function ResourceViewer({ card, topic, onClose }: { card: Card; topic: string; onClose: () => void }) {
+function ResourceViewer({ card, topic, onClose, complete }: {
+  card: Card; topic: string; onClose: () => void; complete: () => Promise<void>;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const [nodeId, setNodeId] = useState<string | null>(null);
   const handout = card.handout;
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     const element = dialog.current;
@@ -46,12 +52,34 @@ function ResourceViewer({ card, topic, onClose }: { card: Card; topic: string; o
     return () => element?.close();
   }, []);
 
-  if (handout) return <TutorHandoutDialog handout={handout} onClose={onClose} />;
+  async function markComplete() {
+    if (saving || card.completed) return;
+    setSaving(true);
+    setError("");
+    try {
+      await complete();
+    } catch (reason) {
+      setError(reason instanceof DemoApiError ? reason.message : "无法保存学习进度，请重试。");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const completion = <>
+    {error && <span className="error" role="status">{error}</span>}
+    <button className="secondary" type="button" disabled={saving || card.completed} onClick={() => void markComplete()}>
+      {card.completed ? "已学完" : saving ? "保存中…" : "标记学完"}
+    </button>
+  </>;
+  if (handout) return <TutorHandoutDialog handout={handout} onClose={onClose} actions={completion} />;
   return <dialog ref={dialog} className={`handout-dialog course-viewer course-viewer-${card.kind}`} aria-labelledby={titleId}
     onCancel={(event) => { event.preventDefault(); onClose(); }}>
     <header className="handout-toolbar">
       <h2 id={titleId}>{topic} · {labels[card.kind]}</h2>
-      <button type="button" className="secondary" onClick={onClose}>关闭</button>
+      <div className="resource-viewer-actions">
+        {completion}
+        <button type="button" className="secondary" onClick={onClose}>关闭</button>
+      </div>
     </header>
     {card.graph && <div className="kg-workspace">
       <Suspense fallback={<p role="status">正在打开图谱…</p>}>
@@ -63,9 +91,10 @@ function ResourceViewer({ card, topic, onClose }: { card: Card; topic: string; o
   </dialog>;
 }
 
-export function CourseResources({ reference, onSessionExpired }: {
+export function CourseResources({ reference, onSessionExpired, onView }: {
   reference: CourseBundleReference;
   onSessionExpired: () => void;
+  onView: (value: { bundleId: string; kind: Kind } | null) => void;
 }) {
   const [bundle, setBundle] = useState<Bundle | null>(null);
   const [view, setView] = useState<Card | null>(null);
@@ -122,6 +151,27 @@ export function CourseResources({ reference, onSessionExpired }: {
     }
   }
 
+  function open(card: Card) {
+    setView(card);
+    onView({ bundleId: reference.id, kind: card.kind });
+    if (cards.filter((item) => item.status === "succeeded").length >= 2) {
+      void demoRequest(`/profile-activity/choices/${reference.id}`, "POST", { kind: card.kind }).catch(() => {});
+    }
+  }
+
+  async function complete(card: Card) {
+    try {
+      await demoRequest(`/profile-activity/completions/${reference.id}`, "POST", { kind: card.kind });
+      setView((current) => current?.kind === card.kind ? { ...current, completed: true } : current);
+      setBundle((current) => current && {
+        ...current, cards: current.cards.map((item) => item.kind === card.kind ? { ...item, completed: true } : item),
+      });
+    } catch (reason) {
+      if (reason instanceof DemoApiError && reason.status === 401) onSessionExpired();
+      throw reason;
+    }
+  }
+
   return <section className="course-resources" aria-label={`${plan.topic}学习资源`}>
     <header>
       <h3>{plan.topic}</h3>
@@ -132,8 +182,10 @@ export function CourseResources({ reference, onSessionExpired }: {
     <ul className="course-resource-list">
       {cards.map((card) => <li key={card.kind} className="course-resource-card" data-status={card.status}>
         <strong>{labels[card.kind]}</strong>
-        <span className="course-resource-status" role="status">{(card.stage && videoStages[card.stage]) || statuses[card.status]}</span>
-        {card.status === "succeeded" && <button className="secondary" type="button" onClick={() => setView(card)}
+        <span className="course-resource-status" role="status">
+          {card.completed ? "已学完" : (card.stage && videoStages[card.stage]) || statuses[card.status]}
+        </span>
+        {card.status === "succeeded" && <button className="secondary" type="button" onClick={() => open(card)}
           aria-label={`查看${plan.topic}${labels[card.kind]}`}>查看</button>}
         {card.status === "failed" && <>
           {card.error && <p>{card.error}</p>}
@@ -147,6 +199,7 @@ export function CourseResources({ reference, onSessionExpired }: {
       <button type="button" className="text-button" onClick={() => { setLoadError(""); setRefresh((value) => value + 1); }}>刷新进度</button>
     </div>}
     {retryError && <p className="error" role="alert">{retryError}</p>}
-    {view && <ResourceViewer card={view} topic={plan.topic} onClose={() => setView(null)} />}
+    {view && <ResourceViewer card={view} topic={plan.topic} complete={() => complete(view)}
+      onClose={() => { setView(null); onView(null); }} />}
   </section>;
 }

@@ -45,7 +45,7 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
   onSessionExpired: () => void;
 }) {
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, hash } = useLocation();
   const [session, setSession] = useState(account.interview);
   const [selected, setSelected] = useState<string[]>([]);
   const [answer, setAnswer] = useState("");
@@ -65,8 +65,21 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
   }
 
   useEffect(() => {
-    window.scrollTo(0, 0);
-  }, [pathname]);
+    const target = hash ? document.getElementById(hash.slice(1)) : null;
+    if (target) target.scrollIntoView({ block: "start" });
+    else window.scrollTo(0, 0);
+  }, [pathname, hash]);
+
+  useEffect(() => {
+    if (pathname !== "/profile") return;
+    const controller = new AbortController();
+    void demoRequest<DemoAccount>("/me", "GET", undefined, controller.signal).then((result) => {
+      if (!controller.signal.aborted) setSession((current) => current === session ? result.interview : current);
+    }).catch((reason) => {
+      if (!controller.signal.aborted && reason instanceof DemoApiError && reason.status === 401) onSessionExpired();
+    });
+    return () => controller.abort();
+  }, [pathname, onSessionExpired]);
 
   useEffect(() => {
     if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
@@ -211,6 +224,12 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
           busy={Boolean(busy)}
           onSaveBackground={saveBackground}
           onSaveFeedback={saveFeedback}
+          onSessionExpired={onSessionExpired}
+          onProfileUpdated={() => {
+            void demoRequest<DemoAccount>("/me").then((result) => setSession(result.interview)).catch((reason) => {
+              if (reason instanceof DemoApiError && reason.status === 401) onSessionExpired();
+            });
+          }}
         />
       )}
       {isOnboarding && <main className="workspace onboarding-workspace">

@@ -68,9 +68,10 @@ function HandoutFigure({ figure }: { figure: Figure }) {
   </figure>;
 }
 
-export function TutorHandoutDialog({ handout, onClose }: {
+export function TutorHandoutDialog({ handout, onClose, actions }: {
   handout: Handout;
   onClose: () => void;
+  actions?: React.ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -85,7 +86,10 @@ export function TutorHandoutDialog({ handout, onClose }: {
     onCancel={(event) => { event.preventDefault(); onClose(); }}>
     <div className="handout-toolbar">
       <span>图文讲义</span>
-      <button className="secondary" type="button" onClick={onClose}>关闭</button>
+      <div className="resource-viewer-actions">
+        {actions}
+        <button className="secondary" type="button" onClick={onClose}>关闭</button>
+      </div>
     </div>
     <article className="handout-document">
       <header className="handout-hero">

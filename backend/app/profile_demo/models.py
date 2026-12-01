@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Annotated, Literal, get_args
 from uuid import UUID
 
@@ -101,13 +102,43 @@ class AcademicBackground(Shape):
     tools: ShortText | None = None
 
 
+class TopicAssessment(Shape):
+    topic: ShortText
+    status: Literal["needs_review", "basic", "applied"]
+    reason: ShortText
+    quote: ShortText
+    message_id: UUID
+    assessed_at: datetime
+
+
+class CourseMastery(Shape):
+    level: Literal["entry", "basic"]
+    basis: Literal["learning_activity", "demonstrated"]
+    rounds: int = Field(ge=0)
+    completed_resources: int = Field(ge=0)
+    demonstrated_topics: int = Field(ge=0)
+
+
 class SubjectKnowledge(Shape):
     subject: ShortText
     stage: ShortText | None = None
     self_reported_level: SelfReportedLevel | None = None
     studied_topics: list[ShortText] = Field(default_factory=list)
     next_topic: ShortText | None = None
-    source: Literal["self_reported"] = "self_reported"
+    source: Literal["self_reported", "activity"] = "self_reported"
+    course_key: ShortText | None = None
+    last_learning_at: datetime | None = None
+    last_topic: ShortText | None = None
+    topic_assessments: list[TopicAssessment] = Field(default_factory=list)
+    mastery: CourseMastery | None = None
+
+
+class RecentGoal(Shape):
+    key: ShortText
+    label: ShortText
+    quote: ShortText
+    message_id: UUID
+    updated_at: datetime
 
 
 class LearningGoals(Shape):
@@ -115,6 +146,18 @@ class LearningGoals(Shape):
     current_courses: list[ShortText] = Field(default_factory=list)
     priority: ShortText | None = None
     other: ShortText | None = None
+    recent: list[RecentGoal] = Field(default_factory=list)
+
+    def cap_active_items(self) -> None:
+        self.recent = self.recent[:5]
+        remaining = 5 - len(self.recent)
+        self.current_courses = self.current_courses[:remaining]
+        remaining -= len(self.current_courses)
+        self.selected = self.selected[:remaining]
+        if len(self.selected) == remaining:
+            self.other = None
+        if self.priority not in [*self.current_courses, *self.selected]:
+            self.priority = None
 
 
 class AnswerQuote(Shape):
@@ -129,10 +172,37 @@ class CourseGap(Shape):
     evidence: AnswerQuote
 
 
+class CurrentDifficulty(Shape):
+    key: ShortText
+    label: ShortText
+    kind: Literal["difficulty", "preparation"]
+    quote: ShortText
+    message_id: UUID
+    updated_at: datetime
+
+
 class LearningDifficulties(Shape):
     selected: list[ShortText] = Field(default_factory=list)
     example: ShortText | None = None
     course_gaps: list[CourseGap] = Field(default_factory=list)
+    current: list[CurrentDifficulty] = Field(default_factory=list)
+
+    def cap_active_items(self) -> None:
+        seen: set[str] = set()
+
+        def keep(label: str) -> bool:
+            key = "".join(label.casefold().split())
+            if not key or key in seen or len(seen) >= 5:
+                return False
+            seen.add(key)
+            return True
+
+        self.current = [item for item in self.current if keep(item.label)]
+        self.course_gaps = [item for item in self.course_gaps
+                            if keep(item.blocker or item.topic or item.subject)]
+        self.selected = [item for item in self.selected if keep(item)]
+        if self.example and not keep(self.example):
+            self.example = None
 
 
 class LearningTime(Shape):
@@ -182,6 +252,12 @@ class FeedbackPreferenceUpdate(Shape):
 class ProfileResult(Profile):
     evidence: list[Evidence] = Field(default_factory=list)
     feedback_preference: FeedbackPreference | None = None
+
+    @model_validator(mode="after")
+    def cap_active_items(self) -> "ProfileResult":
+        self.learning_difficulties.cap_active_items()
+        self.learning_goals.cap_active_items()
+        return self
 
 
 class InterviewView(Shape):

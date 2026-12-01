@@ -83,6 +83,29 @@ def write_profile(connection: Connection, user_id: UUID, profile: ProfileResult,
     """), {"user_id": user_id, "version": version, "snapshot": profile.model_dump_json(), "reason": reason})
 
 
+def lock_current_profile(connection: Connection, user_id: UUID) -> tuple[UUID, ProfileResult] | None:
+    interview = connection.scalar(text("""
+        SELECT id FROM profile_interviews WHERE user_id = :owner AND status = 'completed'
+        ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE
+    """), {"owner": user_id})
+    if interview is None:
+        return None
+    snapshot = connection.scalar(text("""
+        SELECT p.snapshot FROM learner_profiles l
+        JOIN profile_versions p ON p.user_id = l.user_id AND p.version = l.current_version
+        WHERE l.user_id = :owner
+    """), {"owner": user_id})
+    return (interview, ProfileResult.model_validate(snapshot)) if snapshot is not None else None
+
+
+def write_profile_revision(connection: Connection, user_id: UUID, interview: UUID,
+                           updated: ProfileResult, reason: str) -> None:
+    write_profile(connection, user_id, updated, reason)
+    connection.execute(text("""
+        UPDATE profile_interviews SET revision = revision + 1, updated_at = now() WHERE id = :id
+    """), {"id": interview})
+
+
 def save_onboarding(
     user_id: UUID,
     saved: SavedInterview,

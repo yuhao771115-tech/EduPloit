@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
 from json import dumps
 from typing import Annotated
@@ -13,6 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from app import database
 from app.checklist_study_plan import ChecklistStudyPlan, PendingTask, build_study_plan
 from app.profile_demo.accounts import Account, require_account
+from app.profile_demo.activity import zone_for
 from app.profile_demo.models import Shape
 
 
@@ -20,22 +21,28 @@ router = APIRouter(prefix="/api/profile-demo/plan-checklist", tags=["plan-checkl
 SignedInAccount = Annotated[Account, Depends(require_account)]
 REMINDER_DAYS = 7
 CALENDAR_DAYS = 42
-TASK_FIELDS = "id, due_on, title, notes, completed, reminder_read"
+TASK_FIELDS = "id, due_on, title, notes, completed, reminder_read, assessed"
 
 
-class TaskInput(Shape):
+class TaskDetails(Shape):
     due_on: date
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
     notes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
+
+
+class TaskInput(TaskDetails):
+    assessed: bool | None = Field(default=None, strict=True)
+    timezone: Annotated[str, StringConstraints(max_length=80)] | None = None
 
 
 class TaskCompletion(Shape):
     completed: bool = Field(strict=True)
 
 
-class TaskView(TaskInput, TaskCompletion):
+class TaskView(TaskDetails, TaskCompletion):
     id: UUID
     reminder_read: bool
+    assessed: bool
 
 
 class ReminderTask(Shape):
@@ -152,6 +159,39 @@ def read_reminders(data: ReadReminders, account: SignedInAccount) -> None:
         })
 
 
+def sync_assessment(connection: Connection, user_id: UUID, task_id: UUID, data: TaskInput, completed: bool) -> bool:
+    params = {"id": task_id, "owner": user_id}
+    previous = connection.execute(text("""
+        SELECT due_at, timezone FROM checklist_assessment_steps
+        WHERE task_id = :id AND user_id = :owner FOR UPDATE
+    """), params).one_or_none()
+    now = connection.scalar(text("SELECT clock_timestamp()"))
+    if previous and previous.due_at <= now:
+        return True
+    assessed = data.assessed if data.assessed is not None else previous is not None
+    if assessed:
+        if completed and previous is None:
+            raise HTTPException(422, "请在完成任务前确认计入计划执行。")
+        timezone = data.timezone or (previous.timezone if previous else "UTC")
+        if data.due_on == date.max:
+            raise HTTPException(422, "请选择有效的评估截止日期。")
+        due = datetime.combine(data.due_on + timedelta(days=1), time(), zone_for(timezone)).astimezone(UTC)
+        if due <= now:
+            raise HTTPException(422, "请选择尚未到期的计划日期。")
+        connection.execute(text("""
+            INSERT INTO checklist_assessment_steps (task_id, user_id, confirmed_at, due_at, timezone)
+            VALUES (:id, :owner, :now, :due, :timezone)
+            ON CONFLICT (task_id) DO UPDATE SET due_at = EXCLUDED.due_at, timezone = EXCLUDED.timezone
+        """), {**params, "now": now, "due": due, "timezone": timezone})
+    elif previous:
+        connection.execute(text("DELETE FROM checklist_assessment_steps WHERE task_id = :id AND user_id = :owner"), params)
+    if assessed or previous:
+        connection.execute(text("""
+            UPDATE plan_checklist_tasks SET assessed = :assessed WHERE id = :id AND user_id = :owner
+        """), {**params, "assessed": assessed})
+    return assessed
+
+
 @router.post("", status_code=201)
 def create_task(data: TaskInput, account: SignedInAccount) -> TaskView:
     with database.get_engine().begin() as connection:
@@ -160,7 +200,8 @@ def create_task(data: TaskInput, account: SignedInAccount) -> TaskView:
             VALUES (:user_id, :due_on, :title, :notes)
             RETURNING {TASK_FIELDS}
         """), {"user_id": account.id, **data.model_dump()}).mappings().one()
-    return TaskView.model_validate(row)
+        assessed = sync_assessment(connection, account.id, row.id, data, row.completed)
+    return TaskView.model_validate({**row, "assessed": assessed})
 
 
 @router.get("/{task_id}")
@@ -184,9 +225,10 @@ def update_task(task_id: UUID, data: TaskInput, account: SignedInAccount) -> Tas
             WHERE id = :id AND user_id = :user_id
             RETURNING {TASK_FIELDS}
         """), {"id": task_id, "user_id": account.id, **data.model_dump()}).mappings().one_or_none()
-    if row is None:
-        raise HTTPException(404, "未找到这项计划。")
-    return TaskView.model_validate(row)
+        if row is None:
+            raise HTTPException(404, "未找到这项计划。")
+        assessed = sync_assessment(connection, account.id, row.id, data, row.completed)
+    return TaskView.model_validate({**row, "assessed": assessed})
 
 
 @router.patch("/{task_id}")
@@ -198,6 +240,13 @@ def set_task_completion(task_id: UUID, data: TaskCompletion, account: SignedInAc
             WHERE id = :id AND user_id = :user_id
             RETURNING {TASK_FIELDS}
         """), {"id": task_id, "user_id": account.id, "completed": data.completed}).mappings().one_or_none()
+        if row is not None and row.assessed:
+            connection.execute(text("""
+                UPDATE checklist_assessment_steps SET completed_at = CASE
+                    WHEN :completed THEN coalesce(completed_at, clock_timestamp())
+                    WHEN due_at > clock_timestamp() THEN NULL ELSE completed_at END
+                WHERE task_id = :id AND user_id = :owner
+            """), {"id": task_id, "owner": account.id, "completed": data.completed})
     if row is None:
         raise HTTPException(404, "未找到这项计划。")
     return TaskView.model_validate(row)
@@ -209,5 +258,9 @@ def delete_task(task_id: UUID, account: SignedInAccount) -> None:
         deleted = connection.scalar(text("""
             DELETE FROM plan_checklist_tasks WHERE id = :id AND user_id = :user_id RETURNING id
         """), {"id": task_id, "user_id": account.id})
+        if deleted is not None:
+            connection.execute(text("""
+                DELETE FROM checklist_assessment_steps WHERE task_id = :id AND user_id = :owner AND due_at > clock_timestamp()
+            """), {"id": task_id, "owner": account.id})
     if deleted is None:
         raise HTTPException(404, "未找到这项计划。")

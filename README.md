@@ -1,33 +1,16 @@
 # EduPloit
 
-面向课程学习、算法竞赛和文献阅读的个性化学习系统。当前提供独立的初始画像 Demo。[技术栈与部署架构](docs/技术栈与部署架构.md) · [开发计划](docs/开发计划.md)
+面向课程学习、算法竞赛和文献阅读的个性化学习系统，提供学习画像、课程资源生成、练习与智能体工具。 [技术栈与部署架构](docs/技术栈与部署架构.md) · [开发计划](docs/开发计划.md)
 
-## 初始画像 Demo
+## 下载与启动
 
-账号、登录会话、建档问答、个人画像、小测和课程对话保存在 Docker 中的 PostgreSQL。后端重启后可以继续使用原账号。接入数据库前仅保存在进程内存里的账号需要重新注册。
+首次使用请按系统说明安装 Python 3.12、Node.js 24 LTS 和 Docker，配置本机 `.env`，启动数据服务和前后端。 [系统使用说明](docs/启动程序.md)
 
-首次运行先按下方的「完整开发环境与数据服务」配置 `.env` 和 Python 依赖。然后从项目根目录运行：
+## 功能入口
 
-```powershell
-docker compose up -d --wait
-.\.venv\Scripts\python.exe -m alembic -c backend/alembic.ini upgrade head
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --reload --host 127.0.0.1
-```
+在登录页注册并完成画像问答后，进入「个人信息」查看知识基础、六维学习状态和近期学习目标。可以从「课程学习」发送学习需求，在对话内打开图文讲义、知识图谱和讲解视频，也可以回看历史或完成基础小测。账号、画像、作答和学习对话由 PostgreSQL 保存。 [启动后的登录页](http://127.0.0.1:5173/) · [个人画像页面设计](docs/个人画像页面设计.md)
 
-在另一终端从项目根目录启动前端。如果使用项目内的 Node.js，先加载当前终端的 PATH。
-
-```powershell
-if (Test-Path -LiteralPath '.tools/node-path.txt') {
-    $projectNodePath = (Get-Content -LiteralPath '.tools/node-path.txt' -Raw).Trim()
-    $env:Path = "$projectNodePath;$env:Path"
-}
-npm.cmd --prefix frontend ci
-npm.cmd --prefix frontend run dev
-```
-
-打开[画像 Demo](http://127.0.0.1:5173/)，创建测试账号并登录。第一次建档的每轮可选择、用自己的话回答或跳过，完成后进入「个人信息」。再次登录时会恢复未完成访谈或直接展示已保存的画像。「课程学习」支持问答、历史回看和基础小测。「智能体工具 → 课程辅导智能体」支持基于 PNG、JPG、WebP、PDF、DOCX 和 PPTX 附件提问。[个人画像页面设计](docs/个人画像页面设计.md)
-
-在课程辅导页输入主题或添加课程资料后，点「生成图文讲义」。成品含示意图、例题推演、对照和自测，可从对话历史再次打开。
+在「智能体工具 → 课程辅导智能体」可上传 PNG、JPG、WebP、PDF、DOCX 和 PPTX 资料。输入主题或添加资料后，点「生成图文讲义」。成品含示意图、例题推演、对照和自测，可从对话历史再次打开。
 
 在「智能体工具 → 知识图谱智能体」输入想梳理的主题或学习目标后，生成对应的知识图谱。可先点击「润色」补充学习范围、知识层级和希望看到的关系，再编辑或撤销。点击圆形节点可查看定义、要点、示例和相关知识，并进入课程辅导生成讲义。点击「历史记录」可以重新打开自己生成过的图谱。
 
@@ -52,27 +35,7 @@ DASHSCOPE_VISION_MODEL=qwen3-vl-plus
 
 示例 URL 适用于北京地域的标准接口。其他地域或独立业务空间使用控制台所示的 Base URL。后端进程环境变量优先于 `.env`。保存后重启后端。开场问题、后续追问、选项和最终画像均通过配置的 Qwen API 生成。后端检查选项归属、JSON 结构及引用的用户原话。接口失败时页面保留当前输入，可以重试。[百炼 Key 官方说明](https://help.aliyun.com/zh/model-studio/get-api-key/) · [地域 Base URL](https://help.aliyun.com/zh/model-studio/base-url)
 
-## 完整开发环境与数据服务
-
-需要 Docker Desktop 的 Linux 引擎、Python 3.12 和 Node.js 24 LTS。从项目根目录执行以下命令。已有 `.env` 时保留本机配置。
-
-```powershell
-if (-not (Test-Path -LiteralPath '.env')) {
-    Copy-Item -LiteralPath '.env.example' -Destination '.env'
-    $localDbPassword = [Guid]::NewGuid().ToString('N')
-    (Get-Content -LiteralPath '.env' -Raw).Replace('replace_with_local_password', $localDbPassword) |
-        Set-Content -LiteralPath '.env' -Encoding ascii
-}
-
-docker compose up -d --wait
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r backend/requirements.lock.txt
-.\.venv\Scripts\python.exe -m alembic -c backend/alembic.ini upgrade head
-```
-
-PostgreSQL 和 Redis 使用 `eduploit_postgres_data` 和 `eduploit_redis_data` 两个命名卷，由 Docker Desktop 的 Linux 数据盘保存。当前开发机的数据盘为 `D:\DockerData\DockerDesktopWSL\disk\DockerDesktopWSL\disk\docker_data.vhdx`。在其他机器上，卷随该机器的 Docker 数据盘位置保存。
-
-Alembic 会依次启用 `vector`、创建账户与建档表、资料与作答表、生成事件与学习计划表。可用 `docker compose ps` 查看健康状态，并用 `.\.venv\Scripts\python.exe -m alembic -c backend/alembic.ini current` 查看数据库所在版本。[数据库设计](docs/数据库与权限设计.md)
+## 开发验证
 
 在项目根目录运行后端测试。启用 PostgreSQL 集成测试时，会为每项测试创建并清理独立的 schema。
 
@@ -82,36 +45,18 @@ $env:EDUPLOIT_TEST_POSTGRES = '1'
 .\.venv\Scripts\python.exe -m unittest discover -s backend/tests
 ```
 
-启动后端。
-
-```powershell
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --reload --host 127.0.0.1
-```
-
-在另一终端启动前端。使用本项目的便携 Node.js 时，先将其目录加入当前终端的 PATH。
-
-```powershell
-if (Test-Path -LiteralPath '.tools/node-path.txt') {
-    $projectNodePath = (Get-Content -LiteralPath '.tools/node-path.txt' -Raw).Trim()
-    $env:Path = "$projectNodePath;$env:Path"
-}
-node --version
-npm.cmd --prefix frontend ci
-npm.cmd --prefix frontend run dev
-```
-
-打开 [前端](http://127.0.0.1:5173) 或 [FastAPI 文档](http://127.0.0.1:8000/docs)。[就绪检查](http://127.0.0.1:8000/api/health/ready) 同时验证 pgvector 查询和 Redis 连接。运行 `npm.cmd --prefix frontend run build` 检查类型与构建。
+运行 `npm.cmd --prefix frontend run build` 检查前端类型与构建。数据库当前版本可通过 `.\.venv\Scripts\python.exe -m alembic -c backend/alembic.ini current` 查看。 [数据库设计](docs/数据库与权限设计.md)
 
 ### PPT 模板库
 
-数据库升级到 Alembic 最新版本后，将五份 EduPloit 原版 PPTX 放在同一目录。采用默认的样例目录时，从项目根目录运行导入命令。
+导入模板是可选步骤。导入脚本读取五份带封面配图的 EduPloit 原版文件，文件名按 `EduPloit-简约风PPT模板.pptx` 的格式命名，另外四份分别使用科技风、商务风、创意风和国风。已取得这五份文件的用户，可在数据库迁移后从项目根目录运行以下命令，将路径换成实际素材目录。
 
 ```powershell
 $env:PYTHONPATH = 'backend'
-.\.venv\Scripts\python.exe -m app.presentation_agent.seed_templates .tools/ppt-style-samples/files
+.\.venv\Scripts\python.exe -m app.presentation_agent.seed_templates 'C:/EduPloitTemplates'
 ```
 
-导入会生成五条风格向量，将风格描述、排版规则和模板版本写入 PostgreSQL，并保存原始 PPTX 和封面配图。默认素材目录为项目下的 `.tools/presentation-template-library`，可通过 `PRESENTATION_TEMPLATE_DIR` 指定 E 盘目录。迁移或备份时应同时保留数据库和该素材目录。
+导入会生成风格向量，将风格描述、排版规则和模板版本写入 PostgreSQL，并保存原始 PPTX 和封面配图。默认素材目录为项目下的 `.tools/presentation-template-library`，可通过 `PRESENTATION_TEMPLATE_DIR` 设置实际存储目录。迁移或备份时应同时保留数据库和该素材目录。
 
 大纲会显示风格选项和智能体根据对话推荐的模板。选中一种风格后，再确认大纲并生成 PPT。成稿预览中的风格选择会保存为新的版本。图表采用学生提供的数值，例如在对话中发送「第 3 页图表：第 1 周=12，第 2 周=18，第 3 周=24」。下载后的图表可在 PowerPoint 中编辑数据。
 

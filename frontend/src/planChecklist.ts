@@ -8,6 +8,7 @@ export type PlanTask = {
   notes: string;
   completed: boolean;
   reminder_read: boolean;
+  assessed: boolean;
 };
 
 export function localDate() {

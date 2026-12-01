@@ -7,11 +7,15 @@ import type { CourseBundleReference } from "./CourseResources";
 import { assistantName, DemoApiError, demoRequest } from "./demoApi";
 import { EnglishAudioRecorder } from "./EnglishAudioRecorder";
 import { PracticePanel } from "./PracticePanel";
+import { ProfileSuggestion } from "./ProfileSuggestion";
+import type { Suggestion } from "./ProfileSuggestion";
 import { PromptInput } from "./PromptInput";
 import { TutorHandoutDialog } from "./TutorHandout";
 import type { Handout } from "./TutorHandout";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import { agentPath } from "./customAgents";
+import { useStudyActivity } from "./studyActivity";
+import type { ResourceKind } from "./studyActivity";
 
 type Mode = "study" | "tutor" | "english";
 type ChatProps = { onSessionExpired: () => void } & (
@@ -25,6 +29,8 @@ type Message = {
   handout?: Handout | null;
   request_id?: string | null;
   resources?: CourseBundleReference | null;
+  profile_suggestion?: Suggestion | null;
+  profile_updated?: boolean;
 };
 type ThreadSummary = { id: string; title: string; updated_at: string };
 type Thread = ThreadSummary & { messages: Message[] };
@@ -84,6 +90,7 @@ export function ChatWorkspace(props: ChatProps) {
   const [error, setError] = useState("");
   const [pendingOutput, setPendingOutput] = useState<Output | null>(null);
   const [openHandout, setOpenHandout] = useState<Handout | null>(null);
+  const [viewedResource, setViewedResource] = useState<{ bundleId: string; kind: ResourceKind } | null>(null);
   const [recording, setRecording] = useState(false);
   const inFlight = useRef(false);
   const mounted = useRef(true);
@@ -93,6 +100,9 @@ export function ChatWorkspace(props: ChatProps) {
   const draft = drafts[draftKey] ?? emptyDraft;
   const current = activeId === thread?.id ? thread : null;
   const messages = current?.messages;
+  const lastBundle = messages?.reduce<string | null>((last, message) => message.resources?.id ?? last, null) ?? null;
+  useStudyActivity(mode === "study" && !practice ? viewedResource?.bundleId ?? lastBundle : null,
+    pendingOutput !== null, viewedResource?.kind);
   const sending = pendingOutput !== null;
   const composerDisabled = sending || Boolean(activeId && !current);
   const hasAudio = draft.files.some(isAudio);
@@ -263,7 +273,7 @@ export function ChatWorkspace(props: ChatProps) {
                 </div>
               )}
               {messages?.map((message, index) => (
-                <article key={message.resources?.id ?? index} className={`learning-message learning-${message.role}`}>
+                <article key={message.resources?.id ?? message.profile_suggestion?.id ?? index} className={`learning-message learning-${message.role}`}>
                   <span className="speaker">{message.role === "user" ? "你" : mode === "study" ? assistantName : title}</span>
                   <MessageAttachments attachments={message.attachments} />
                   {message.role === "user" ? message.content && <p className="question-text">{message.content}</p> : message.handout ? (
@@ -275,7 +285,14 @@ export function ChatWorkspace(props: ChatProps) {
                   ) : (
                     <div className="learning-markdown"><Markdown skipHtml disallowedElements={["img"]}>{message.content}</Markdown></div>
                   )}
-                  {message.resources && <CourseResources reference={message.resources} onSessionExpired={onSessionExpired} />}
+                  {message.resources && <CourseResources reference={message.resources} onSessionExpired={onSessionExpired} onView={setViewedResource} />}
+                  {index === (messages?.length ?? 0) - 1 && (message.profile_updated || message.resources) && (
+                    <p className="course-activity-note">
+                      {message.resources ? "已记入知识基础" : "已更新学习画像"}
+                      <Link to={message.resources ? "/profile#profile-knowledge" : "/profile#profile-dimensions"}>查看学习画像</Link>
+                    </p>
+                  )}
+                  {message.profile_suggestion && <ProfileSuggestion suggestion={message.profile_suggestion} onSessionExpired={onSessionExpired} />}
                 </article>
               ))}
               {mode === "study" && sending && draft.text.trim() && <article className="learning-message learning-user">

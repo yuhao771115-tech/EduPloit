@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { demoRequest } from "./demoApi";
+import type { CourseActivity } from "./studyActivity";
 
 const dimensions = [
   ["concept_understanding", "概念理解"],
@@ -11,7 +12,7 @@ const dimensions = [
 ] as const;
 
 type Axis = (typeof dimensions)[number][0];
-type Score = { axis: Axis; score: number | null; status: "pending" | "insufficient" | "assessed" };
+type Score = { axis: Axis; score: number | null; status: "pending" | "insufficient" | "assessed"; samples: number };
 type Assessment = { axes: Score[] };
 
 function Radar({ axes }: { axes: Assessment["axes"] }) {
@@ -92,21 +93,30 @@ function Radar({ axes }: { axes: Assessment["axes"] }) {
 
 const blankAxes: Score[] = [];
 
-export function LearningAssessment() {
+export function LearningAssessment({ courses }: { courses: CourseActivity[] }) {
   const [assessment, setAssessment] = useState<Assessment | null>(null);
   const [error, setError] = useState(false);
+  const [course, setCourse] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
-    void demoRequest<Assessment>("/assessment", "GET", undefined, controller.signal)
-      .then(setAssessment)
+    const path = course ? `/assessment?course=${encodeURIComponent(course)}` : "/assessment";
+    void demoRequest<Assessment>(path, "GET", undefined, controller.signal)
+      .then((result) => { if (!controller.signal.aborted) setAssessment(result); })
       .catch(() => { if (!controller.signal.aborted) setError(true); });
     return () => controller.abort();
-  }, []);
+  }, [course]);
 
   return (
     <article className="card assessment-card" aria-labelledby="assessment-title">
       <h3 id="assessment-title">六维学习状态</h3>
+      {courses.length > 0 && <label className="assessment-scope">
+        评估范围
+        <select value={course} onChange={(event) => { setAssessment(null); setError(false); setCourse(event.target.value); }}>
+          <option value="">全部课程</option>
+          {courses.map((item) => <option value={item.key} key={item.key}>{item.subject}</option>)}
+        </select>
+      </label>}
       <div className="assessment-layout">
         <Radar axes={assessment?.axes ?? blankAxes} />
         <dl className="assessment-scores">
@@ -114,7 +124,7 @@ export function LearningAssessment() {
             const value = assessment?.axes.find((item) => item.axis === axis);
             const label = error ? "暂不可用" : !value ? "读取中" : value.score !== null
               ? `${value.score} 分` : value.status === "insufficient" ? "样本不足" : "待评估";
-            return <div key={axis}><dt>{name}</dt><dd>{label}</dd></div>;
+            return <div key={axis}><dt>{name}</dt><dd>{label}{!!value?.samples && ` · ${value.samples} 项`}</dd></div>;
           })}
         </dl>
       </div>

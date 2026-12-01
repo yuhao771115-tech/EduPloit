@@ -477,6 +477,12 @@ a.agent-tile:hover { border-color: var(--accent-line); box-shadow: 0 12px 24px -
 .english-record-status { font-size: 13px; }
 .practice-panel { overflow: auto; grid-row: 1 / -1; padding: 14px 18px; }
 .practice-panel h2 { font-size: 20px; }
+.practice-axis-picker { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 8px; }
+.practice-axis-picker button[aria-pressed="true"] { background: var(--accent-soft); }
+.observed-courses { display: grid; gap: 5px; padding: 0; list-style: none; }
+.observed-courses details { padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; }
+.observed-courses summary { cursor: pointer; }
+.assessment-scope, .algorithm-assessment-choice { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-block: 5px; }
 .practice-item { margin-top: 10px; padding: 12px 14px; box-shadow: none; }
 .practice-item h3 { margin: 0; font-size: 15px; }
 .practice-item > p, .practice-item > .secondary { margin-top: 9px; }

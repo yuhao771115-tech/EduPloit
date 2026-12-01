@@ -244,6 +244,8 @@ function PlanDay({ selected, tasks, selectedTaskId, working, changeTask }: {
       title: String(fields.get("title") ?? "").trim(),
       due_on: String(fields.get("due_on") ?? ""),
       notes: String(fields.get("notes") ?? "").trim(),
+      assessed: fields.has("assessed"),
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
     };
     if (await changeTask(task ? "PUT" : "POST", task?.id, data)) setEditing(null);
   }
@@ -271,6 +273,10 @@ function PlanDay({ selected, tasks, selectedTaskId, working, changeTask }: {
         </label>
         <label className="input-group">备注（可选）
           <textarea name="notes" defaultValue={task?.notes ?? ""} maxLength={1000} rows={3} disabled={working} />
+        </label>
+        <label className="plan-task-title">
+          <input type="checkbox" name="assessed" defaultChecked={task?.assessed ?? false} disabled={working} />
+          计入按期完成评估
         </label>
         <div className="actions">
           <button className="primary" type="submit" disabled={working}>{working ? "保存中…" : "保存任务"}</button>

@@ -27,7 +27,7 @@ type Result = {
   message: string;
   example_actual: number | null;
 };
-type Progress = { latest: Result | null; completed: boolean };
+type Progress = { latest: Result | null; completed: boolean; assessment_recorded?: boolean };
 type PracticeProblem = Problem & Progress & { reason: string };
 type BankProblem = Problem & { status: Result["status"] | null };
 type LearningStage = { id: string; title: string; goal: string; topics: string[]; problem_ids: string[] };
@@ -367,14 +367,19 @@ function ProblemEditor({ problem, code, saveCode, busy, setBusy, updateProgress,
   onError: (reason: unknown) => string;
 }) {
   const [error, setError] = useState("");
+  const [assess, setAssess] = useState(false);
+  const [assessmentMessage, setAssessmentMessage] = useState("");
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy || !code.trim()) return;
     setBusy(true);
     setError("");
+    setAssessmentMessage("");
     try {
-      updateProgress(await demoRequest<Progress>(algorithmUrl(problem.language, `/problems/${problem.id}/submissions`), "POST", { code }));
+      const result = await demoRequest<Progress>(algorithmUrl(problem.language, `/problems/${problem.id}/submissions`), "POST", { code, assess });
+      updateProgress(result);
+      if (assess) setAssessmentMessage(result.assessment_recorded ? "已计入实践应用。" : "本次提交已保存为练习记录。");
     } catch (reason) {
       setError(onError(reason));
     } finally {
@@ -390,10 +395,15 @@ function ProblemEditor({ problem, code, saveCode, busy, setBusy, updateProgress,
     <Example problem={problem} />
     <form onSubmit={(event) => void submit(event)}>
       <CodeEditor id="algorithm-practice-code" language={problem.language} code={code} onChange={saveCode} />
+      {!problem.latest && <label className="algorithm-assessment-choice">
+        <input type="checkbox" checked={assess} disabled={busy} onChange={(event) => setAssess(event.currentTarget.checked)} />
+        将首次独立提交计入实践应用
+      </label>}
       <div className="actions"><button className="primary" type="submit" disabled={busy || !code.trim()}>
         {busy ? "正在判题…" : "提交代码"}
       </button></div>
       {error && <p className="error" role="alert">{error}</p>}
+      {assessmentMessage && <p className="profile-muted" role="status">{assessmentMessage}</p>}
       <div aria-live="polite">{problem.latest && <ResultPanel title="最近一次提交" result={problem.latest} />}</div>
     </form>
   </section>;
