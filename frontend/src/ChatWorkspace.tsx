@@ -6,7 +6,6 @@ import { CourseResources } from "./CourseResources";
 import type { CourseBundleReference } from "./CourseResources";
 import { assistantName, DemoApiError, demoRequest } from "./demoApi";
 import { EnglishAudioRecorder } from "./EnglishAudioRecorder";
-import { PracticePanel } from "./PracticePanel";
 import { ProfileSuggestion } from "./ProfileSuggestion";
 import type { Suggestion } from "./ProfileSuggestion";
 import { PromptInput } from "./PromptInput";
@@ -77,7 +76,6 @@ export function ChatWorkspace(props: ChatProps) {
   const scopeQuery = custom ? `?agent_id=${encodeURIComponent(custom.id)}` : "";
   const [params, setParams] = useSearchParams();
   const activeId = params.get("id");
-  const practice = mode === "study" && params.has("practice");
   const draftKey = activeId ?? "new";
   const [drafts, setDrafts] = useState<Record<string, Draft>>((): Record<string, Draft> => {
     const topic = tutor && !activeId ? params.get("topic")?.trim().slice(0, 4000) : undefined;
@@ -101,7 +99,7 @@ export function ChatWorkspace(props: ChatProps) {
   const current = activeId === thread?.id ? thread : null;
   const messages = current?.messages;
   const lastBundle = messages?.reduce<string | null>((last, message) => message.resources?.id ?? last, null) ?? null;
-  useStudyActivity(mode === "study" && !practice ? viewedResource?.bundleId ?? lastBundle : null,
+  useStudyActivity(mode === "study" ? viewedResource?.bundleId ?? lastBundle : null,
     pendingOutput !== null, viewedResource?.kind);
   const sending = pendingOutput !== null;
   const composerDisabled = sending || Boolean(activeId && !current);
@@ -142,7 +140,7 @@ export function ChatWorkspace(props: ChatProps) {
   useEffect(() => {
     const scroll = transcript.current;
     if (scroll) scroll.scrollTop = messages?.length || sending ? scroll.scrollHeight : 0;
-  }, [messages, sending, practice]);
+  }, [messages, sending]);
 
   function updateDraft(next: Draft) {
     const previous = attempts.current[draftKey];
@@ -154,13 +152,6 @@ export function ChatWorkspace(props: ChatProps) {
   function selectThread(id?: string) {
     if (inFlight.current || recording) return;
     setParams(id ? { id } : {});
-  }
-
-  function togglePractice() {
-    const next = new URLSearchParams(params);
-    if (practice) next.delete("practice");
-    else next.set("practice", "1");
-    setParams(next);
   }
 
   function addFiles(files: File[]) {
@@ -221,20 +212,16 @@ export function ChatWorkspace(props: ChatProps) {
   }
 
   return (
-    <main className={`conversation-workspace${mode === "study" && !practice ? " course-conversation" : ""}`} aria-label={title}>
+    <main className={`conversation-workspace${mode === "study" ? " course-conversation" : ""}`} aria-label={title}>
       <WorkspaceHeader title={title} size="compact" tone="study"
         context={custom ? "自定义智能体" : undefined}
         description={custom ? undefined : english ? "用文字、英语录音或手写英文照片开始对话。"
           : tutor ? "围绕知识点和课程资料提问，或生成可回看的图文讲义。"
-          : practice ? "完成基础小测，查看答题结果和解释。" : "输入课程或知识点，在对话中查看讲义、图谱和讲解视频。"}
+          : "输入课程或知识点，在对话中查看讲义、图谱和讲解视频。"}
         actions={custom ? <>
           <Link className="secondary workspace-hero-link" to="/agents">返回智能体工具</Link>
           <Link className="secondary workspace-hero-link" to={`${agentPath(custom.id)}/settings${activeId ? `?thread=${encodeURIComponent(activeId)}` : ""}`}>编辑角色</Link>
-        </> : mode !== "study" ? <Link className="secondary workspace-hero-link" to="/agents">返回智能体工具</Link> : (
-          <button className="secondary" type="button" disabled={sending} onClick={togglePractice}>
-            {practice ? "返回对话" : "基础小测"}
-          </button>
-        )} />
+        </> : mode !== "study" ? <Link className="secondary workspace-hero-link" to="/agents">返回智能体工具</Link> : undefined} />
       <aside className="conversation-history" aria-label="历史对话">
         <div className="history-header">
           <h2>历史对话</h2>
@@ -252,103 +239,99 @@ export function ChatWorkspace(props: ChatProps) {
         </div>
       </aside>
       <section className="conversation-main" aria-label={title}>
-        {practice ? <PracticePanel onSessionExpired={onSessionExpired} /> : (
-          <>
-            <div className="conversation-scroll" ref={transcript} aria-label="当前对话记录">
-              {readError && <p className="error" role="alert">{readError}</p>}
-              {activeId && !current && !readError && <p className="profile-muted" role="status">正在读取对话…</p>}
-              {!messages?.length && (!activeId || current) && !(mode === "study" && sending) && (
-                <div className="conversation-empty">
-                  <span className={`conversation-mark${english ? " english-conversation-mark" : ""}`} aria-hidden="true">
-                    {custom ? Array.from(custom.name)[0] : english ? "Aa" : tutor ? "课" : "学"}
-                  </span>
-                  <h2>{custom ? "开始对话" : english ? "今天想用英语聊什么？" : tutor ? "需要讲解哪份课程资料？" : "今天想学什么？"}</h2>
-                  {custom?.greeting && <p className="custom-agent-greeting">{custom.greeting}</p>}
-                  {!tutor && !custom && <div className="conversation-examples">
-                    {(english ? englishExamples : examples).map((example) => (
-                      <button type="button" className="secondary" key={example} disabled={sending || recording}
-                        onClick={() => updateDraft({ ...draft, text: example })}>{example}</button>
-                    ))}
-                  </div>}
-                </div>
-              )}
-              {messages?.map((message, index) => (
-                <article key={message.resources?.id ?? message.profile_suggestion?.id ?? index} className={`learning-message learning-${message.role}`}>
-                  <span className="speaker">{message.role === "user" ? "你" : mode === "study" ? assistantName : title}</span>
-                  <MessageAttachments attachments={message.attachments} />
-                  {message.role === "user" ? message.content && <p className="question-text">{message.content}</p> : message.handout ? (
-                    <div className="tutor-handout-card">
-                      <h3>{message.handout.title}</h3>
-                      <p>{message.handout.summary}</p>
-                      <button className="secondary" type="button" onClick={() => setOpenHandout(message.handout ?? null)}>打开图文讲义</button>
-                    </div>
-                  ) : (
-                    <div className="learning-markdown"><Markdown skipHtml disallowedElements={["img"]}>{message.content}</Markdown></div>
-                  )}
-                  {message.resources && <CourseResources reference={message.resources} onSessionExpired={onSessionExpired} onView={setViewedResource} />}
-                  {index === (messages?.length ?? 0) - 1 && (message.profile_updated || message.resources) && (
-                    <p className="course-activity-note">
-                      {message.resources ? "已记入知识基础" : "已更新学习画像"}
-                      <Link to={message.resources ? "/profile#profile-knowledge" : "/profile#profile-dimensions"}>查看学习画像</Link>
-                    </p>
-                  )}
-                  {message.profile_suggestion && <ProfileSuggestion suggestion={message.profile_suggestion} onSessionExpired={onSessionExpired} />}
-                </article>
-              ))}
-              {mode === "study" && sending && draft.text.trim() && <article className="learning-message learning-user">
-                <span className="speaker">你</span><p className="question-text">{draft.text}</p>
-              </article>}
-              {sending && <p className="conversation-progress profile-muted" role="status">{pendingOutput === "handout" ? "正在编写讲义和绘制示意图…" : english && draft.files.length ? "正在识别附件并生成回复…" : mode === "study" ? "正在整理本轮学习需求…" : "正在生成回复…"}</p>}
-            </div>
-
-            <form className="learning-composer" aria-label="消息输入" onSubmit={(event) => void send(event)}>
-              {error && <p className="error" role="alert">{error}</p>}
-              {draft.files.length > 0 && <ul className="attachment-list">
-                {draft.files.map((file, index) => (
-                  <li key={`${file.name}-${index}`}>
-                    <span title={file.name}>{file.name}</span>
-                    <button type="button" className="text-button" aria-label={`移除 ${file.name}`} disabled={sending || recording}
-                      onClick={() => updateDraft({ ...draft, files: draft.files.filter((_, itemIndex) => itemIndex !== index) })}>×</button>
-                  </li>
+        <div className="conversation-scroll" ref={transcript} aria-label="当前对话记录">
+          {readError && <p className="error" role="alert">{readError}</p>}
+          {activeId && !current && !readError && <p className="profile-muted" role="status">正在读取对话…</p>}
+          {!messages?.length && (!activeId || current) && !(mode === "study" && sending) && (
+            <div className="conversation-empty">
+              <span className={`conversation-mark${english ? " english-conversation-mark" : ""}`} aria-hidden="true">
+                {custom ? Array.from(custom.name)[0] : english ? "Aa" : tutor ? "课" : "学"}
+              </span>
+              <h2>{custom ? "开始对话" : english ? "今天想用英语聊什么？" : tutor ? "需要讲解哪份课程资料？" : "今天想学什么？"}</h2>
+              {custom?.greeting && <p className="custom-agent-greeting">{custom.greeting}</p>}
+              {!tutor && !custom && <div className="conversation-examples">
+                {(english ? englishExamples : examples).map((example) => (
+                  <button type="button" className="secondary" key={example} disabled={sending || recording}
+                    onClick={() => updateDraft({ ...draft, text: example })}>{example}</button>
                 ))}
-              </ul>}
-              <PromptInput key={draftKey} label={custom ? "发送给自定义智能体的消息" : english ? "你的英语练习消息" : "你的学习问题"}
-                placeholder={custom ? "输入消息，开始对话…" : english ? "输入英语消息，或添加语音与手写图片…" : tutor ? "输入问题、讲义主题或添加资料…" : "输入你想学习的问题…"}
-                rows={2} maxLength={4000} value={draft.text} disabled={composerDisabled || recording}
-                scope={mode} context={draft.files.length ? `本轮附有 ${draft.files.length} 个附件。` : ""}
-                onChange={(text) => updateDraft({ ...draft, text })} onSessionExpired={onSessionExpired} />
-              <div className="learning-composer-tools">
-                {tutor && <label className="attachment-picker secondary">
-                  <input type="file" multiple accept={allowedFiles} disabled={composerDisabled}
-                    onChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
-                  <span>＋ 添加资料</span>
-                </label>}
-                {tutor && <span className="profile-muted upload-formats">图片、PDF、DOCX、PPTX</span>}
-                {english && <>
-                  <EnglishAudioRecorder key={draftKey} disabled={composerDisabled || hasAudio || draft.files.length >= 4}
-                    onBusyChange={setRecording} onFile={(file) => addFiles([file])} onError={setError} />
-                  <label className="attachment-picker secondary">
-                    <input type="file" aria-label="上传英语音频" accept={audioFiles} disabled={composerDisabled || recording || hasAudio || draft.files.length >= 4}
-                      onChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
-                    <span>上传音频</span>
-                  </label>
-                  <label className="attachment-picker secondary">
-                    <input type="file" aria-label="上传手写英文图片" multiple accept={imageFiles} disabled={composerDisabled || recording || draft.files.length >= 4}
-                      onChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
-                    <span>上传手写图片</span>
-                  </label>
-                </>}
-                <button className="primary" type="submit" disabled={composerDisabled || recording || (!draft.text.trim() && !draft.files.length)}>
-                  {pendingOutput === "reply" ? "发送中…" : "发送"}
-                </button>
-                {tutor && <button className="secondary handout-compose-button" type="submit" value="handout"
-                  disabled={composerDisabled || (!draft.text.trim() && !draft.files.length)}>
-                  {pendingOutput === "handout" ? "生成中…" : "生成图文讲义"}
-                </button>}
-              </div>
-            </form>
-          </>
-        )}
+              </div>}
+            </div>
+          )}
+          {messages?.map((message, index) => (
+            <article key={message.resources?.id ?? message.profile_suggestion?.id ?? index} className={`learning-message learning-${message.role}`}>
+              <span className="speaker">{message.role === "user" ? "你" : mode === "study" ? assistantName : title}</span>
+              <MessageAttachments attachments={message.attachments} />
+              {message.role === "user" ? message.content && <p className="question-text">{message.content}</p> : message.handout ? (
+                <div className="tutor-handout-card">
+                  <h3>{message.handout.title}</h3>
+                  <p>{message.handout.summary}</p>
+                  <button className="secondary" type="button" onClick={() => setOpenHandout(message.handout ?? null)}>打开图文讲义</button>
+                </div>
+              ) : (
+                <div className="learning-markdown"><Markdown skipHtml disallowedElements={["img"]}>{message.content}</Markdown></div>
+              )}
+              {message.resources && <CourseResources reference={message.resources} onSessionExpired={onSessionExpired} onView={setViewedResource} />}
+              {index === (messages?.length ?? 0) - 1 && (message.profile_updated || message.resources) && (
+                <p className="course-activity-note">
+                  {message.resources ? "已记入知识基础" : "已更新学习画像"}
+                  <Link to={message.resources ? "/profile#profile-knowledge" : "/profile#profile-dimensions"}>查看学习画像</Link>
+                </p>
+              )}
+              {message.profile_suggestion && <ProfileSuggestion suggestion={message.profile_suggestion} onSessionExpired={onSessionExpired} />}
+            </article>
+          ))}
+          {mode === "study" && sending && draft.text.trim() && <article className="learning-message learning-user">
+            <span className="speaker">你</span><p className="question-text">{draft.text}</p>
+          </article>}
+          {sending && <p className="conversation-progress profile-muted" role="status">{pendingOutput === "handout" ? "正在编写讲义和绘制示意图…" : english && draft.files.length ? "正在识别附件并生成回复…" : mode === "study" ? "正在整理本轮学习需求…" : "正在生成回复…"}</p>}
+        </div>
+
+        <form className="learning-composer" aria-label="消息输入" onSubmit={(event) => void send(event)}>
+          {error && <p className="error" role="alert">{error}</p>}
+          {draft.files.length > 0 && <ul className="attachment-list">
+            {draft.files.map((file, index) => (
+              <li key={`${file.name}-${index}`}>
+                <span title={file.name}>{file.name}</span>
+                <button type="button" className="text-button" aria-label={`移除 ${file.name}`} disabled={sending || recording}
+                  onClick={() => updateDraft({ ...draft, files: draft.files.filter((_, itemIndex) => itemIndex !== index) })}>×</button>
+              </li>
+            ))}
+          </ul>}
+          <PromptInput key={draftKey} label={custom ? "发送给自定义智能体的消息" : english ? "你的英语练习消息" : "你的学习问题"}
+            placeholder={custom ? "输入消息，开始对话…" : english ? "输入英语消息，或添加语音与手写图片…" : tutor ? "输入问题、讲义主题或添加资料…" : "输入你想学习的问题…"}
+            rows={2} maxLength={4000} value={draft.text} disabled={composerDisabled || recording}
+            scope={mode} context={draft.files.length ? `本轮附有 ${draft.files.length} 个附件。` : ""}
+            onChange={(text) => updateDraft({ ...draft, text })} onSessionExpired={onSessionExpired} />
+          <div className="learning-composer-tools">
+            {tutor && <label className="attachment-picker secondary">
+              <input type="file" multiple accept={allowedFiles} disabled={composerDisabled}
+                onChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
+              <span>＋ 添加资料</span>
+            </label>}
+            {tutor && <span className="profile-muted upload-formats">图片、PDF、DOCX、PPTX</span>}
+            {english && <>
+              <EnglishAudioRecorder key={draftKey} disabled={composerDisabled || hasAudio || draft.files.length >= 4}
+                onBusyChange={setRecording} onFile={(file) => addFiles([file])} onError={setError} />
+              <label className="attachment-picker secondary">
+                <input type="file" aria-label="上传英语音频" accept={audioFiles} disabled={composerDisabled || recording || hasAudio || draft.files.length >= 4}
+                  onChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
+                <span>上传音频</span>
+              </label>
+              <label className="attachment-picker secondary">
+                <input type="file" aria-label="上传手写英文图片" multiple accept={imageFiles} disabled={composerDisabled || recording || draft.files.length >= 4}
+                  onChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
+                <span>上传手写图片</span>
+              </label>
+            </>}
+            <button className="primary" type="submit" disabled={composerDisabled || recording || (!draft.text.trim() && !draft.files.length)}>
+              {pendingOutput === "reply" ? "发送中…" : "发送"}
+            </button>
+            {tutor && <button className="secondary handout-compose-button" type="submit" value="handout"
+              disabled={composerDisabled || (!draft.text.trim() && !draft.files.length)}>
+              {pendingOutput === "handout" ? "生成中…" : "生成图文讲义"}
+            </button>}
+          </div>
+        </form>
       </section>
       {openHandout && <TutorHandoutDialog handout={openHandout} onClose={() => setOpenHandout(null)} />}
     </main>
