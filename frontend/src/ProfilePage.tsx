@@ -21,7 +21,6 @@ type Course = {
     level: "entry" | "basic";
     basis: "learning_activity" | "demonstrated";
   } | null;
-  topic_assessments?: { topic: string; status: "needs_review" | "basic" | "applied"; reason: string; attempt_id?: string | null }[];
   studied_topics: string[];
   next_topic: NullableText;
 };
@@ -116,9 +115,6 @@ function CourseTags({ courses }: { courses: Course[] }) {
 }
 
 function KnowledgeTags({ courses }: { courses: Course[] }) {
-  const training = courses.flatMap((course) => (course.topic_assessments ?? [])
-    .filter((topic) => topic.attempt_id).map((topic) => ({ ...topic, course: course.subject })));
-  const topicStatus = { needs_review: "需复习", basic: "基础掌握", applied: "能应用" };
   return (
     <>
       <ul className="mastery-legend" aria-label="掌握程度图例">
@@ -134,13 +130,6 @@ function KnowledgeTags({ courses }: { courses: Course[] }) {
         </details>
       )}
       <p className="profile-muted mastery-note">课程标签会随对话、资料学习和独立作答更新。</p>
-      {training.length > 0 && <details className="course-dropdown">
-        <summary>查看题目训练评估</summary>
-        <ul>{training.map((item) => <li key={item.attempt_id}>
-          <strong>{item.course} · {item.topic} · {topicStatus[item.status]}</strong>
-          <p className="profile-muted">{item.reason}</p>
-        </li>)}</ul>
-      </details>}
     </>
   );
 }
