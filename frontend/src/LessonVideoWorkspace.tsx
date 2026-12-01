@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "react-router";
 import { DemoApiError, demoRequest } from "./demoApi";
-import { HistoryDeleteButton, useHistoryDeletion } from "./HistoryDelete";
+import { GenerationHistory } from "./GenerationHistory";
+import { useHistoryDeletion } from "./HistoryDelete";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import "./lessonVideo.css";
 
@@ -41,7 +42,6 @@ export function LessonVideoWorkspace({ onSessionExpired }: { onSessionExpired: (
   const [presenter, setPresenter] = useState<Presenter>("male");
   const [jobs, setJobs] = useState<Job[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
-  const [historyOpen, setHistoryOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -51,8 +51,6 @@ export function LessonVideoWorkspace({ onSessionExpired }: { onSessionExpired: (
   const pending = useRef(false);
   const requestId = useRef<string | null>(null);
   const navigation = useRef<AbortController | null>(null);
-  const historyControl = useRef<HTMLDivElement>(null);
-  const historyButton = useRef<HTMLButtonElement>(null);
   const hasActive = jobs.some(active);
   const chosen = presenters.find((item) => item.id === presenter)!;
   const job = jobs.find((item) => item.id === selected) ?? jobs[0];
@@ -63,25 +61,6 @@ export function LessonVideoWorkspace({ onSessionExpired }: { onSessionExpired: (
     navigation.current = controller;
     return () => controller.abort();
   }, []);
-
-  useEffect(() => {
-    if (!historyOpen) return;
-    function closeOutside(event: PointerEvent) {
-      if (event.target instanceof Node && !historyControl.current?.contains(event.target)) setHistoryOpen(false);
-    }
-    function closeOnEscape(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setHistoryOpen(false);
-        historyButton.current?.focus();
-      }
-    }
-    document.addEventListener("pointerdown", closeOutside);
-    document.addEventListener("keydown", closeOnEscape);
-    return () => {
-      document.removeEventListener("pointerdown", closeOutside);
-      document.removeEventListener("keydown", closeOnEscape);
-    };
-  }, [historyOpen]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -161,36 +140,10 @@ export function LessonVideoWorkspace({ onSessionExpired }: { onSessionExpired: (
       <WorkspaceHeader title="知识点讲解视频智能体" tone="study" size="compact"
         description="描述你卡住的知识点，选择一位助教，生成带字幕和步骤演示的微课。"
         actions={<>
-          <div className="lesson-history-control" ref={historyControl}>
-            <button type="button" className="secondary lesson-history-button" ref={historyButton}
-              aria-expanded={historyOpen} aria-controls="lesson-history"
-              onClick={() => setHistoryOpen((open) => !open)}>
-              生成记录<span className="lesson-history-caret" aria-hidden="true" />
-            </button>
-            <section className="card lesson-history-popover" id="lesson-history" aria-label="生成记录" hidden={!historyOpen}>
-              {historyError && <p className="prompt-feedback" role="status">{historyError}</p>}
-              {deletion.error && <p className="error" role="alert">{deletion.error}</p>}
-              {!historyError && !jobs.length && <p className="profile-muted">{loading ? "正在读取…" : "暂无生成记录。"}</p>}
-              {jobs.length > 0 && <div className="media-history-list">
-                {jobs.map((item) => (
-                  <div className="history-row" key={item.id}>
-                    <button className="history-entry media-history-entry" type="button"
-                      aria-current={job?.id === item.id ? "true" : undefined}
-                      onClick={() => {
-                        setSelected(item.id);
-                        setHistoryOpen(false);
-                        historyButton.current?.focus();
-                      }}>
-                      <span>{item.plan?.title ?? item.prompt}</span><small>{statusText[item.status]}</small>
-                    </button>
-                    <HistoryDeleteButton title={item.plan?.title ?? item.prompt} disabled={submitting || deletion.deleting}
-                      confirmation={active(item) ? "从历史记录移除这条任务？后台生成会继续。" : undefined}
-                      onDelete={() => deleteJob(item.id)} />
-                  </div>
-                ))}
-              </div>}
-            </section>
-          </div>
+          <GenerationHistory records={jobs.map((item) => ({
+            id: item.id, title: item.plan?.title ?? item.prompt, status: statusText[item.status], active: active(item),
+          }))} currentId={job?.id} loading={loading} error={historyError} deleteError={deletion.error}
+            disableDelete={submitting || deletion.deleting} onSelect={setSelected} onDelete={deleteJob} />
           <Link className="secondary workspace-hero-link" to="/agents">返回智能体工具</Link>
         </>} />
       <div className="media-grid lesson-grid">

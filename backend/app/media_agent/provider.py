@@ -15,7 +15,10 @@ from app.settings import get_settings
 IMAGE_SIZES = {"1:1": "1280*1280", "16:9": "1696*960", "9:16": "960*1696"}
 VIDEO_SIZES = {"1:1": "960*960", "16:9": "1280*720", "9:16": "720*1280"}
 FILES = {"image": (".png", "image/png", 24 * 1024**2), "video": (".mp4", "video/mp4", 120 * 1024**2)}
-RESULT_HOST = re.compile(r"dashscope-result(?:-[a-z0-9-]+)?\.oss(?:-[a-z0-9-]+)?\.aliyuncs\.com")
+# Wan 2.6 also returns the dashscope-a717 bucket through OSS transfer acceleration.
+RESULT_HOST = re.compile(
+    r"(?:dashscope-result(?:-[a-z0-9-]+)?\.oss(?:-[a-z0-9-]+)?|dashscope-a717\.oss-accelerate)\.aliyuncs\.com"
+)
 TASK_ID = re.compile(r"[a-zA-Z0-9_-]{1,128}")
 
 

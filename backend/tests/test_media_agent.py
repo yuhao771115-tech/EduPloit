@@ -27,7 +27,7 @@ class ProviderTests(IsolatedAsyncioTestCase):
     async def test_async_contracts_for_both_models_and_artifact_download(self) -> None:
         directory = Path(self.enterContext(TemporaryDirectory()))
         sent = {}
-        image_url = "https://dashscope-result-bj.oss-cn-beijing.aliyuncs.com/test.png"
+        image_url = "https://dashscope-a717.oss-accelerate.aliyuncs.com/test.png?Expires=123"
         video_url = "https://dashscope-result-sh.oss-accelerate.aliyuncs.com/test.mp4"
         png = b"\x89PNG\r\n\x1a\n" + b"x" * 128
         mp4 = b"\0\0\0\x18ftypisom" + b"x" * 128
@@ -64,8 +64,16 @@ class ProviderTests(IsolatedAsyncioTestCase):
                 self.assertEqual(status, "succeeded")
                 await provider.save_result(job_id, kind, url)
                 self.assertEqual(provider.saved_file(job_id, kind).read_bytes(), expected)
-            with self.assertRaisesRegex(provider.ProviderFailure, "下载地址无效"):
-                await provider.save_result(uuid4(), "image", "http://127.0.0.1/private")
+            regional = uuid4()
+            await provider.save_result(regional, "image", "https://dashscope-result-bj.oss-cn-beijing.aliyuncs.com/test.png")
+            self.assertEqual(provider.saved_file(regional, "image").read_bytes(), png)
+            for url in (
+                "http://127.0.0.1/private",
+                "https://other-bucket.oss-accelerate.aliyuncs.com/test.png",
+                "https://dashscope-a717.oss-accelerate.aliyuncs.com.example.com/test.png",
+            ):
+                with self.assertRaisesRegex(provider.ProviderFailure, "下载地址无效"):
+                    await provider.save_result(uuid4(), "image", url)
         self.assertEqual(sent["image"]["parameters"]["n"], 1)
         self.assertEqual(sent["image"]["input"]["messages"][0]["content"][0]["text"], "教学插图")
         self.assertEqual(sent["video"]["parameters"]["size"], "1280*720")

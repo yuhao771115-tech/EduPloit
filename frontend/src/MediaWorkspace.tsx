@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "react-router";
 import { DemoApiError, demoRequest } from "./demoApi";
-import { HistoryDeleteButton, useHistoryDeletion } from "./HistoryDelete";
+import { GenerationHistory } from "./GenerationHistory";
+import { useHistoryDeletion } from "./HistoryDelete";
 import { PromptInput } from "./PromptInput";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 
@@ -147,53 +148,40 @@ export function MediaWorkspace({ kind, onSessionExpired }: { kind: MediaKind; on
     <main className="workspace media-workspace">
       <WorkspaceHeader title={`${name}生成智能体`} tone="create" size="compact"
         description={video ? "描述场景与动作，设定比例和时长，再预览短视频。" : "描述主体与构图，生成教学插图、封面或示意图。"}
-        actions={<Link className="secondary workspace-hero-link" to="/agents">返回智能体工具</Link>} />
-      <div className="media-grid">
-        <div className="media-sidebar">
-          <form className="card media-form" onSubmit={(event) => void generate(event)}>
-            <h2>创作需求</h2>
-            <PromptInput label={`${name}生成描述`} placeholder={video ? "描述场景、动作和你想要的镜头…" : "描述画面主体、构图和你想要的风格…"}
-              rows={5} maxLength={video ? 1500 : 2100} value={prompt} disabled={submitting} scope={kind}
-              context={`画面比例 ${ratio}${video ? `，时长 ${duration} 秒` : ""}。`}
-              onChange={updatePrompt} onSessionExpired={onSessionExpired} />
-            {!prompt && <button className="text-button media-example" type="button" disabled={submitting} onClick={() => updatePrompt(example[kind])}>
-              使用示例描述
-            </button>}
-            <div className="media-options">
-              <label>画面比例
-                <select value={ratio} disabled={submitting} onChange={(event) => { setRatio(event.target.value as Ratio); attempt.current = null; }}>
-                  {ratioOptions.map((value) => <option key={value} value={value}>{value}</option>)}
-                </select>
-              </label>
-              {video && <label>时长
+        actions={<>
+          <GenerationHistory label="历史记录" records={jobs.map((job) => ({
+            id: job.id, title: job.prompt, status: statusText[job.status], active: active(job),
+          }))} currentId={item?.id} loading={historyLoading} error={historyError} deleteError={deletion.error}
+            disableDelete={submitting || deletion.deleting} onSelect={setSelected} onDelete={deleteJob} />
+          <Link className="secondary workspace-hero-link" to="/agents">返回智能体工具</Link>
+        </>} />
+      <div className="media-grid media-creation-grid">
+        <form className="card media-form" onSubmit={(event) => void generate(event)}>
+          <h2>创作需求</h2>
+          <PromptInput label={`${name}生成描述`} placeholder={video ? "描述场景、动作和你想要的镜头…" : "描述画面主体、构图和你想要的风格…"}
+            rows={5} maxLength={video ? 1500 : 2100} value={prompt} disabled={submitting} scope={kind}
+            context={`画面比例 ${ratio}${video ? `，时长 ${duration} 秒` : ""}。`}
+            onChange={updatePrompt} onSessionExpired={onSessionExpired} />
+          {!prompt && <button className="text-button media-example" type="button" disabled={submitting} onClick={() => updatePrompt(example[kind])}>
+            使用示例描述
+          </button>}
+          <div className="media-options">
+            <label>画面比例
+              <select value={ratio} disabled={submitting} onChange={(event) => { setRatio(event.target.value as Ratio); attempt.current = null; }}>
+                {ratioOptions.map((value) => <option key={value} value={value}>{value}</option>)}
+              </select>
+            </label>
+            {video && <label>时长
                 <select value={duration} disabled={submitting} onChange={(event) => { setDuration(event.target.value === "10" ? 10 : 5); attempt.current = null; }}>
                   <option value={5}>5 秒</option><option value={10}>10 秒</option>
                 </select>
-              </label>}
-            </div>
-            {error && <p className="error" role="alert">{error}</p>}
-            <button className="primary media-generate" type="submit" disabled={submitting || deletion.deleting || !prompt.trim()}>
-              {submitting ? "正在提交…" : `生成${name}`}
-            </button>
-          </form>
-          <section className="card media-history" aria-labelledby="media-history-title">
-            <h2 id="media-history-title">生成记录</h2>
-            {historyError && <p className="prompt-feedback" role="status">{historyError}</p>}
-            {deletion.error && <p className="error" role="alert">{deletion.error}</p>}
-            {!historyError && !jobs.length && <p className="profile-muted">{historyLoading ? "正在读取…" : "生成任务会显示在这里。"}</p>}
-            <div className="media-history-list">
-              {jobs.map((job) => <div className="history-row" key={job.id}>
-                <button className="history-entry media-history-entry" type="button"
-                  aria-current={item?.id === job.id ? "true" : undefined} onClick={() => setSelected(job.id)} title={job.prompt}>
-                  <span>{job.prompt}</span><small>{statusText[job.status]}</small>
-                </button>
-                <HistoryDeleteButton title={job.prompt} disabled={submitting || deletion.deleting}
-                  confirmation={active(job) ? "从历史记录移除这条任务？后台生成会继续。" : undefined}
-                  onDelete={() => deleteJob(job.id)} />
-              </div>)}
-            </div>
-          </section>
-        </div>
+            </label>}
+          </div>
+          {error && <p className="error" role="alert">{error}</p>}
+          <button className="primary media-generate" type="submit" disabled={submitting || deletion.deleting || !prompt.trim()}>
+            {submitting ? "正在提交…" : `生成${name}`}
+          </button>
+        </form>
         <section className="card media-result" aria-labelledby="media-result-title">
           <header className="media-result-header">
             <h2 id="media-result-title">{name}预览</h2>
