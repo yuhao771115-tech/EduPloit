@@ -23,8 +23,10 @@ from app.profile_demo.suggestions import ProfileChange, apply_change
 
 router = APIRouter(prefix="/profile-activity", tags=["profile-activity"])
 SignedIn = Annotated[Account, Depends(require_account)]
-ResourceKind = Literal["handout", "graph", "video"]
-RESOURCE_LABELS: dict[ResourceKind, str] = {"handout": "图文讲义", "graph": "知识图谱", "video": "讲解视频"}
+ResourceKind = Literal["handout", "graph", "video", "reading"]
+RESOURCE_LABELS: dict[ResourceKind, str] = {
+    "handout": "图文讲义", "graph": "知识图谱", "video": "讲解视频", "reading": "拓展阅读",
+}
 
 
 class ActivitySession(Shape):

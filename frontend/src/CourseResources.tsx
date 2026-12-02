@@ -10,7 +10,7 @@ import "./courseResources.css";
 const KnowledgeGraphPanels = lazy(() => import("./KnowledgeGraphWorkspace")
   .then(({ KnowledgeGraphPanels }) => ({ default: KnowledgeGraphPanels })));
 
-const kinds = ["handout", "graph", "video", "practice"] as const;
+const kinds = ["handout", "graph", "video", "practice", "reading"] as const;
 type Kind = typeof kinds[number];
 type Status = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 const labels = { ...resourceNames, practice: "训练题单" };
@@ -24,6 +24,17 @@ export type CourseBundleReference = {
   plan: { course: string; topic: string; scope: "overview" | "topic"; preferred: Kind; requested: Kind[] };
 };
 
+type ReadingStep = {
+  source: {
+    chunk_id: string; topic: string; section: string; work: string; url: string;
+    authors: string | null; edition: string | null; language: string | null;
+    license_url: string | null; attribution: string | null;
+  };
+  reason: string;
+  focus: string[];
+  minutes: number;
+};
+
 type Card = {
   kind: Kind;
   status: Status;
@@ -33,10 +44,34 @@ type Card = {
   graph?: Graph | null;
   video_id?: string | null;
   practice_id?: string | null;
+  reading?: { steps: ReadingStep[] } | null;
   completed?: boolean;
 };
 
 type Bundle = CourseBundleReference & { cards: Card[] };
+
+function ReadingGuide({ steps }: { steps: ReadingStep[] }) {
+  return <div className="course-reading-guide">
+    <p className="course-reading-total">按下列顺序阅读 · 预计 {steps.reduce((total, step) => total + step.minutes, 0)} 分钟</p>
+    <ol className="course-reading-steps">
+      {steps.map(({ source, reason, focus, minutes }) => <li key={source.chunk_id}>
+        <div className="course-reading-heading">
+          <h3>{source.section}</h3>
+          <span>约 {minutes} 分钟{source.language === "en" && " · 英文原文"}</span>
+        </div>
+        <p className="course-reading-source"><cite>{source.work}</cite>{source.topic !== source.section && ` · ${source.topic}`}</p>
+        <p>{reason}</p>
+        <ul className="course-reading-focus">{focus.map((point, index) => <li key={index}>{point}</li>)}</ul>
+        <footer>
+          <small>{[source.authors, source.edition, source.attribution].filter(Boolean).join(" · ")}</small>
+          {source.license_url && <a href={source.license_url} target="_blank" rel="noreferrer">许可</a>}
+          <a className="secondary" href={source.url} target="_blank" rel="noreferrer"
+            aria-label={`打开原文：${source.section}`}>打开原文 <span aria-hidden="true">↗</span></a>
+        </footer>
+      </li>)}
+    </ol>
+  </div>;
+}
 
 function ResourceViewer({ card, topic, onClose, complete, onSessionExpired, onPracticeSubmitted }: {
   card: Card; topic: string; onClose: () => void; complete: () => Promise<void>;
@@ -93,6 +128,7 @@ function ResourceViewer({ card, topic, onClose, complete, onSessionExpired, onPr
       controls preload="metadata" aria-label={`${topic}讲解视频`} />}
     {card.practice_id && <EmbeddedCoursePractice setId={card.practice_id} onSessionExpired={onSessionExpired}
       onSubmitted={onPracticeSubmitted} />}
+    {card.reading && <ReadingGuide steps={card.reading.steps} />}
   </dialog>;
 }
 

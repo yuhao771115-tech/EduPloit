@@ -26,6 +26,7 @@ PREFERENCES = {
     "图文讲义": ("讲义", "图文"),
     "知识图谱": ("图谱", "图解", "先看图"),
     "讲解视频": ("视频", "微课"),
+    "拓展阅读": ("阅读", "导读"),
 }
 FEEDBACK: dict[str, FeedbackPreference] = {"先给提示": "hint_first", "指出错因": "explain_mistake", "分步讲解": "walkthrough"}
 LONG_TERM = re.compile(r"以后|平时|通常|一贯|每次|每天|每周|今后|长期|这学期|近期|现在|改成|常用|最喜欢")

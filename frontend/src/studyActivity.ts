@@ -22,7 +22,7 @@ export type StudyActivity = {
   suggested_resource: ResourceKind | null;
 };
 
-export const resourceNames = { handout: "图文讲义", graph: "知识图谱", video: "讲解视频" } as const;
+export const resourceNames = { handout: "图文讲义", graph: "知识图谱", video: "讲解视频", reading: "拓展阅读" } as const;
 export type ResourceKind = keyof typeof resourceNames;
 
 export function useStudyActivity(bundleId: string | null, sending: boolean, resourceKind?: ResourceKind) {

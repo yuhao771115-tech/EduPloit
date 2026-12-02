@@ -89,6 +89,39 @@
 .course-viewer .kg-workspace { padding: 12px; }
 .course-viewer-video { width: min(900px, calc(100% - 28px)); }
 .course-viewer video { display: block; width: 100%; max-height: calc(100dvh - 120px); background: #111827; }
+.course-viewer-reading { width: min(740px, calc(100% - 28px)); }
+.course-reading-guide { padding: 16px clamp(14px, 3vw, 26px) 22px; }
+.course-reading-total { margin-bottom: 12px; color: var(--muted); font-size: 14px; }
+.course-reading-steps { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; counter-reset: reading-step; }
+.course-reading-steps > li {
+  position: relative;
+  display: grid;
+  gap: 7px;
+  padding: 13px 13px 13px 46px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  counter-increment: reading-step;
+  overflow-wrap: anywhere;
+}
+.course-reading-steps > li::before {
+  content: counter(reading-step);
+  position: absolute;
+  top: 13px;
+  left: 12px;
+  width: 24px;
+  line-height: 24px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  text-align: center;
+  font-weight: 650;
+}
+.course-reading-heading, .course-reading-steps footer { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 10px; }
+.course-reading-heading h3 { font-size: 16px; }
+.course-reading-heading span, .course-reading-source, .course-reading-steps small { color: var(--muted); font-size: 13px; }
+.course-reading-focus { margin: 0; padding-inline-start: 20px; }
+.course-reading-steps footer small { flex: 1 1 12rem; }
+.course-reading-steps footer .secondary { display: inline-flex; align-items: center; gap: 4px; min-height: 33px; padding: 4px 8px; text-decoration: none; }
 
 @media (max-width: 760px) {
   .conversation-workspace.course-conversation { height: calc(100dvh - 96px); min-height: 620px; }

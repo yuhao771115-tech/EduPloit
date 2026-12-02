@@ -14,6 +14,7 @@ from starlette.concurrency import run_in_threadpool
 from app import database
 from app.course_practice import TrainingPlan, generated_plan, resolve as resolve_practice
 from app.course_practice_bank import MODULES as DATA_STRUCTURES_OUTLINE, NETWORK, TCP
+from app.course_reading import ReadingGuide
 from app.knowledge_graph import GraphView
 from app.learning_chat.handout import Handout
 from app.profile_demo.accounts import Account, require_account
@@ -26,10 +27,13 @@ from app.profile_demo.suggestions import SuggestionDraft
 
 router = APIRouter(prefix="/api/profile-demo/course-resources", tags=["course-resources"])
 SignedIn = Annotated[Account, Depends(require_account)]
-ResourceKind = Literal["handout", "graph", "video", "practice"]
-RESOURCE_KINDS: tuple[ResourceKind, ...] = ("handout", "graph", "video", "practice")
+ResourceKind = Literal["handout", "graph", "video", "practice", "reading"]
+RESOURCE_KINDS: tuple[ResourceKind, ...] = ("handout", "graph", "video", "practice", "reading")
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 Description = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=220)]
+READING_TERMS = r"(?:个性化)?(?:拓展阅读|延伸阅读|阅读导读|阅读资料|阅读材料)"
+
+
 class CoursePlan(Shape):
     course: Label
     topic: Label
@@ -39,7 +43,8 @@ class CoursePlan(Shape):
     learner_focus: Description
     example: Description
     preferred: ResourceKind
-    requested: list[ResourceKind] = Field(default_factory=list, max_length=4)
+    requested: list[ResourceKind] = Field(default_factory=list, max_length=5)
+    reading_minutes: int | None = Field(default=None, ge=1, le=180)
     practice_demand: Annotated[str, StringConstraints(max_length=240)] | None = None
     practice_plan: TrainingPlan | None = None
 
@@ -55,7 +60,7 @@ class CoursePlan(Shape):
         return tuple(kind for kind in RESOURCE_KINDS if kind in selected)
 
     def brief(self) -> str:
-        data = self.model_dump(exclude={"preferred", "requested", "practice_demand", "practice_plan"})
+        data = self.model_dump(exclude={"preferred", "requested", "reading_minutes", "practice_demand", "practice_plan"})
         if self.scope == "overview":
             data["requirement"] = "交付整门课程的导览，按目录覆盖所有课程模块，重点解释模块关系与学习顺序。"
         else:
@@ -91,6 +96,7 @@ class ResourceCard(Shape):
     graph: GraphView | None = None
     video_id: UUID | None = None
     practice_id: UUID | None = None
+    reading: ReadingGuide | None = None
     completed: bool = False
 
 
@@ -132,8 +138,10 @@ STUDY_PROMPT = (
     "当用户说想学习一门课、一个知识点，或在已知课程中只回复章节名，例如『队列』，返回 resources 并给出教学方案。"
     "宽泛需求仍采用 overview，topic 为课程本身，outline 列出整门课的知识架构。画像用于安排学习顺序和推荐先看哪类资源，保留课程全貌。"
     "具体需求采用 topic，course 沿用当前相关课程，topic 保留当前知识点。outline 细化该主题，例子和难度结合本轮要求与相关画像。"
-    "用户只明确要部分资源时填 requested，对应 handout、graph、video、practice。题单、做题或交互练习对应 practice。"
-    "否则 requested 留空，系统同时生成讲义、图谱、视频和题单。所有学科、课程主题和知识点均可编排题单。"
+    "用户只明确要部分资源时填 requested，对应 handout、graph、video、practice、reading。"
+    "题单、做题或交互练习对应 practice，拓展阅读、延伸阅读和阅读导读对应 reading。"
+    "否则 requested 留空，系统同时生成讲义、图谱、视频、题单和拓展阅读。所有学科、课程主题和知识点均可编排题单。"
+    "用户在本轮明确给出阅读或学习的时间预算时，将分钟数填入 reading_minutes；没有给出则留空。"
     "改写同一学习需求时照常返回 resources。practice_plan 和 practice_demand 由系统设置，请留空。"
     "遇到不确定的错字或指代且会改变课程主题时返回 clarify，reply 提出一句确认问题。"
     "用户确认后按已确认知识点生成。对课程或知识点的具体追问，例如『队列在广度优先搜索里怎么用？』，仍返回 resources。"
@@ -141,7 +149,8 @@ STUDY_PROMPT = (
     "本轮明确要求优先。画像中的课程基础是用户自述，相关活动的 topics 是接触记录，skills 是实测样本。"
     "observed_session_minutes 是平台观察到的分段参考，已确认的学习预算优先。"
     "只有当前消息明确表达个人画像的持续变化时才填写 profile_suggestion，否则留空。近期学习目标使用 profile_observation.goals。"
-    "只提出一项建议，quote 必须包含完整限定语并逐字取自当前消息，时间用用户原句，resource 的 value 选图文讲义、知识图谱、讲解视频之一。"
+    "只提出一项建议，quote 必须包含完整限定语并逐字取自当前消息，时间用用户原句，"
+    "resource 的 value 选图文讲义、知识图谱、讲解视频或拓展阅读。"
     "feedback 的 value 选先给提示、指出错因、分步讲解之一。具体课程的当次任务、临时需求和普通提问不生成画像建议。"
     "reply 用简洁文字说明本轮学习内容，"
     "生成状态与资源卡由系统展示。只返回 JSON，不声称读过未提供的教材。"
@@ -177,12 +186,18 @@ async def plan_turn(user_id: UUID, message: str, history: Sequence[tuple[str, st
     normalized = "".join(message.split()).rstrip("。！!？?")
     explicit_practice = re.search(r"题单|交互练习|练习题|简答题|主观题|(?:我要|我想|帮我|给我)训练", normalized)
     number_of_questions = re.search(r"^(?:(?:给我|出|生成|来))?[0-9一二两三四五六七八九十]+道", normalized)
+    reading_mentioned = bool(re.search(READING_TERMS, normalized))
+    omit_reading = bool(re.search(r"(?:不要|不需要|不用|不看|不生成)(?:生成|看|给我)?" + READING_TERMS, normalized))
+    reading_requested = reading_mentioned and not omit_reading
+    only_reading = reading_requested and bool(re.search(r"只(?:想|要|需要|看|生成)|仅(?:需|要|看|生成)", normalized)) and not (
+        explicit_practice or number_of_questions or re.search(r"讲义|图谱|视频|动画|实操", normalized)
+    )
     other_resources = re.search(
         r"(?:只(?:生成|要|看|给我)?|不要|不需要|生成|制作|给我|用|画)(?:一份|一个|一张|一段)?"
         r"(?:图文讲义|讲义|知识图谱|图谱|讲解视频|教学视频|视频(?=[、和与，且]|$)|动画|编程实操)",
         normalized,
     )
-    practice_only = bool((explicit_practice or number_of_questions) and not other_resources)
+    practice_only = bool((explicit_practice or number_of_questions) and not (other_resources or reading_requested))
     if practice_only:
         practice = resolve_practice_turn(message, previous)
         if practice:
@@ -219,10 +234,17 @@ async def plan_turn(user_id: UUID, message: str, history: Sequence[tuple[str, st
         requested = list(plan.requested)
         if practice_only:
             requested = ["practice"]
-        elif not plan.requested or not (other_resources or explicit_practice or number_of_questions):
+        elif only_reading:
+            requested = ["reading"]
+        elif not requested or not (other_resources or reading_mentioned or explicit_practice or number_of_questions):
             requested = list(RESOURCE_KINDS)
-        elif explicit_practice and "practice" not in requested:
-            requested.append("practice")
+        else:
+            if (explicit_practice or number_of_questions) and "practice" not in requested:
+                requested.append("practice")
+            if reading_requested and "reading" not in requested:
+                requested.append("reading")
+        if omit_reading:
+            requested = [kind for kind in requested if kind != "reading"] or [kind for kind in RESOURCE_KINDS if kind != "reading"]
         practice_plan = training_from_course(plan, message) if "practice" in requested else None
         plan = plan.model_copy(update={"requested": requested, "practice_plan": practice_plan, "practice_demand": None,
                                        "preferred": plan.preferred if plan.preferred in requested else requested[0]})
@@ -282,6 +304,7 @@ def read_bundle(bundle_id: UUID, user_id: UUID) -> ResourceBundle:
             graph=row.content if kind == "graph" else None,
             video_id=row.lesson_job_id if kind == "video" and row.status == "succeeded" else None,
             practice_id=row.content["id"] if kind == "practice" and row.content else None,
+            reading=row.content if kind == "reading" else None,
             completed=row.completed,
         ))
     return ResourceBundle(id=bundle_id, plan=job.plan, cards=cards)

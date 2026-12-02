@@ -11,6 +11,7 @@ from starlette.concurrency import run_in_threadpool
 from app import database
 from app.course_practice import PracticeReference, create_set, prepare_generated
 from app.course_practice_bank import Question
+from app.course_reading import ReadingGuide, generate_reading
 from app.course_resources import CoursePlan, Description, Label, ResourceKind, refresh_status, training_from_course
 from app.knowledge_graph import Concept, ConceptDetails, GraphView, Relation, generate_graph
 from app.learning_chat.handout import generate_course_handout
@@ -117,11 +118,16 @@ def claim() -> WorkItem | None:
 
 
 def publish(connection: Connection, item_id: UUID, content: Shape) -> UUID:
-    return connection.execute(text("""
+    resource_id = connection.execute(text("""
         INSERT INTO learning_resources (task_id, user_id, job_item_id, resource_type, review_status, status, content, published_at)
         SELECT task_id, user_id, id, resource_type, 'approved', 'published', CAST(:content AS jsonb), now()
         FROM generation_job_items WHERE id = :id RETURNING id
     """), {"id": item_id, "content": content.model_dump_json()}).scalar_one()
+    if isinstance(content, ReadingGuide):
+        connection.execute(text("""
+            INSERT INTO resource_citations (resource_id, chunk_id) VALUES (:resource, :chunk)
+        """), [{"resource": resource_id, "chunk": step.source.chunk_id} for step in content.steps])
+    return resource_id
 
 
 def finish(item: WorkItem, *, status: str, content: Shape | None = None, error: str | None = None,
@@ -196,7 +202,9 @@ async def build(item: WorkItem) -> None:
             )
             await run_in_threadpool(queue_video, item, plan)
             return
-        if item.resource_type == "handout":
+        if item.resource_type == "reading":
+            content = await generate_reading(item.plan, item.user_id, item.profile_version)
+        elif item.resource_type == "handout":
             outline = item.plan.outline if item.plan.scope == "overview" else ()
             content = await generate_course_handout(item.plan.brief(), outline)
         elif item.plan.scope == "overview":
