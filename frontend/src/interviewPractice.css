@@ -1,10 +1,24 @@
 .interview-practice-workspace { display: grid; align-content: start; gap: 18px; }
-.interview-practice-grid { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 16px; align-items: start; }
-.interview-practice-form, .interview-practice-result { display: grid; gap: 14px; align-content: start; min-width: 0; }
+.interview-practice-grid { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 16px; align-items: stretch; }
+.interview-practice-form, .interview-practice-result, .interview-practice-question-content {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  min-width: 0;
+}
 .interview-practice-form h2, .interview-practice-result :is(h2, h3, p) { margin: 0; }
 .interview-practice-form fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 12px; }
 .interview-practice-form .input-group { min-width: 0; }
 .interview-practice-form :is(input, select) { width: 100%; min-width: 0; }
+.interview-practice-form select {
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--control-line);
+  border-radius: 8px;
+  color: var(--ink);
+  background: #fff;
+  font: inherit;
+}
 .interview-practice-form small { color: var(--muted); }
 .interview-practice-form .primary { justify-self: start; }
 .interview-practice-result header p { margin-top: 4px; color: var(--muted); }
@@ -14,4 +28,8 @@
 .interview-practice-result textarea { width: 100%; resize: vertical; }
 .interview-practice-source { color: #39578b; font-size: 13px; }
 .interview-practice-result footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+@media (width > 830px) {
+  .interview-practice-result { contain: size; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
+  .interview-practice-question-content { min-height: 0; overflow: auto; scrollbar-gutter: stable; }
+}
 @media (max-width: 830px) { .interview-practice-grid { grid-template-columns: minmax(0, 1fr); } }

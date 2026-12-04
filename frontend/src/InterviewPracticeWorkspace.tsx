@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "react-router";
 import { DemoApiError } from "./demoApi";
+import { FilePicker } from "./FilePicker";
 import { interviewToolsPath, jobRequest, readResumes, resumeStorageKey } from "./jobInterview";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import "./interviewPractice.css";
@@ -39,6 +40,7 @@ export function InterviewPracticeWorkspace({ username, onSessionExpired }: {
   const request = useRef<AbortController | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
+  const questionContent = useRef<HTMLDivElement>(null);
   const storageKey = resumeStorageKey(username);
   const [resumes, setResumes] = useState(() => readResumes(storageKey));
   useEffect(() => {
@@ -49,7 +51,11 @@ export function InterviewPracticeWorkspace({ username, onSessionExpired }: {
     return () => window.removeEventListener("storage", refresh);
   }, [storageKey]);
   useEffect(() => () => request.current?.abort(), []);
-  useEffect(() => { if (result) title.current?.focus(); }, [result, index]);
+  useEffect(() => {
+    if (!result) return;
+    title.current?.focus();
+    if (questionContent.current) questionContent.current.scrollTop = 0;
+  }, [result, index]);
 
   const saved = resumes.find((resume) => resume.id === resumeId);
   const questions = result ? [...result.bank, ...result.questions] : [];
@@ -112,12 +118,13 @@ export function InterviewPracticeWorkspace({ username, onSessionExpired }: {
             <small>当前题库覆盖字节跳动、微软、亚马逊和谷歌的软件开发方向。</small>
           </label>
           <label className="input-group">上传简历（选填）
-            <input ref={input} type="file" accept=".pdf,.docx,.txt" onChange={(event) => {
-              const selected = event.target.files?.[0] ?? null;
-              setFile(selected);
-              if (selected) setResumeId("");
-            }} />
-            <small>可选中文字的 PDF、DOCX 或 UTF-8 TXT，最大 8 MB。</small>
+            <FilePicker ref={input} fileName={file?.name} accept=".pdf,.docx,.txt" aria-describedby="practice-resume-formats"
+              onChange={(event) => {
+                const selected = event.target.files?.[0] ?? null;
+                setFile(selected);
+                if (selected) setResumeId("");
+              }} />
+            <small id="practice-resume-formats">可选中文字的 PDF、DOCX 或 UTF-8 TXT，最大 8 MB。</small>
           </label>
           {resumes.length > 0 && <label className="input-group">从本地简历导入
             <select value={resumeId} onChange={(event) => {
@@ -139,27 +146,30 @@ export function InterviewPracticeWorkspace({ username, onSessionExpired }: {
       </form>
       <section className="card interview-practice-result" aria-label="题目练习" aria-busy={busy}>
         {result && question ? <>
-          <header>
-            <h2>{result.position}</h2>
-            <p>{result.company && `${result.company} · `}{result.bank.length} 道来源题 · {result.questions.length} 道模拟题</p>
-          </header>
-          {result.notice && <p className="profile-muted">{result.notice}</p>}
-          {result.truncated && <p className="profile-muted">简历较长，本次使用了正文节选。</p>}
-          <article key={`${index}-${question.question}`}>
-            <p className="interview-practice-source">
-              {source ? <>
-                {source.source_kind === "reported" ? "候选人面经 · 改编" : "企业公开样题 · 改编"}
-                {` · ${source.role}`}{source.year && ` · ${source.year}`}
-              </> : "AI 模拟题"} · {question.category}
-            </p>
-            <h3 ref={title} tabIndex={-1}>{question.question}</h3>
-            {source && <a href={source.source_url} target="_blank" rel="noreferrer">查看题目来源</a>}
-            <label className="input-group">我的作答（选填）
-              <textarea rows={3} maxLength={2500} value={answers[index] ?? ""}
-                onChange={(event) => setAnswers((current) => ({ ...current, [index]: event.target.value }))} />
-            </label>
-            <details><summary>查看回答思路</summary><p>{question.guide}</p></details>
-          </article>
+          <div className="interview-practice-question-content" ref={questionContent}
+            role="region" aria-label="当前练习题" tabIndex={0}>
+            <header>
+              <h2>{result.position}</h2>
+              <p>{result.company && `${result.company} · `}{result.bank.length} 道来源题 · {result.questions.length} 道模拟题</p>
+            </header>
+            {result.notice && <p className="profile-muted">{result.notice}</p>}
+            {result.truncated && <p className="profile-muted">简历较长，本次使用了正文节选。</p>}
+            <article key={`${index}-${question.question}`}>
+              <p className="interview-practice-source">
+                {source ? <>
+                  {source.source_kind === "reported" ? "候选人面经 · 改编" : "企业公开样题 · 改编"}
+                  {` · ${source.role}`}{source.year && ` · ${source.year}`}
+                </> : "AI 模拟题"} · {question.category}
+              </p>
+              <h3 ref={title} tabIndex={-1}>{question.question}</h3>
+              {source && <a href={source.source_url} target="_blank" rel="noreferrer">查看题目来源</a>}
+              <label className="input-group">我的作答（选填）
+                <textarea rows={3} maxLength={2500} value={answers[index] ?? ""}
+                  onChange={(event) => setAnswers((current) => ({ ...current, [index]: event.target.value }))} />
+              </label>
+              <details><summary>查看回答思路</summary><p>{question.guide}</p></details>
+            </article>
+          </div>
           <footer aria-label="题目导航">
             <button className="secondary" disabled={index === 0 || busy} onClick={() => setIndex(index - 1)}>上一题</button>
             <span aria-live="polite">{index + 1} / {questions.length}</span>

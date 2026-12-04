@@ -3,13 +3,16 @@ from json import dumps
 from unittest import TestCase
 from unittest.mock import patch
 from uuid import uuid4
+import wave
 
 from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy import text
 
 from app.job_interview import AnswerFeedback, CareerChoice, CareerChoices, InterviewReport, JobTarget
+from app.lesson_video.voice import RATE
 from app.main import app
+from app.media_agent.provider import ProviderFailure
 from app.profile_demo.accounts import Account, require_account
 from app.profile_demo.models import AcademicBackground, ProfileResult
 from app.profile_demo.onboarding_store import write_profile
@@ -32,6 +35,38 @@ class JobInterviewTests(TestCase):
         self.assertEqual(self.client.post(self.base + "/question", json={"target": {}}).status_code, 401)
         self.sign_in()
         self.assertEqual(self.client.post(self.base + "/question", json={"target": {}}).status_code, 422)
+
+    def test_interview_voice_joins_clauses_in_one_wave(self) -> None:
+        self.sign_in()
+        clauses = ["假设你的系统每天新增 1,000 条记录", "请说明你如何发现查询延迟的瓶颈", "你如何验证优化后没有引入新的问题？"]
+        marks = ["，", "；"]
+        question = f"{clauses[0]}{marks[0]}{clauses[1]}{marks[1]}{clauses[2]}"
+        clips = [b"\x11\x01" * 2400, b"\x22\x02" * 2500, b"\x33\x03" * 2600]
+        padding = bytes(RATE * 40 // 1000 * 2)
+        guard = bytes(RATE * 8 // 1000 * 2)
+        provider_clips = [clips[0] + padding, padding + clips[1] + padding, padding + clips[2]]
+        with patch("app.job_interview.synthesize", side_effect=provider_clips) as synthesize:
+            response = self.client.post(self.base + "/voice", json={"question": question})
+        self.assertEqual(response.status_code, 200, response.text if not response.is_success else "")
+        self.assertEqual(response.headers["content-type"], "audio/wav")
+        self.assertEqual([call.args[1] for call in synthesize.await_args_list], clauses)
+        with wave.open(BytesIO(response.content), "rb") as audio:
+            self.assertEqual((audio.getframerate(), audio.getnchannels(), audio.getsampwidth()), (RATE, 1, 2))
+            joined = audio.readframes(audio.getnframes())
+        self.assertEqual(joined, clips[0] + guard + bytes(RATE * 260 // 1000 * 2) + guard + clips[1]
+                         + guard + bytes(RATE * 320 // 1000 * 2) + guard + clips[2])
+
+    def test_interview_voice_keeps_short_questions_and_handles_failed_audio(self) -> None:
+        self.sign_in()
+        question = "说说事务、隔离和回滚？"
+        with patch("app.job_interview.synthesize", return_value=b"\x01\x02") as synthesize:
+            response = self.client.post(self.base + "/voice", json={"question": question})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(synthesize.await_args.args[1], question)
+        self.assertEqual(synthesize.await_count, 1)
+        with patch("app.job_interview.synthesize", side_effect=ProviderFailure("test failure")):
+            response = self.client.post(self.base + "/voice", json={"question": question})
+        self.assertEqual(response.status_code, 502)
 
     def test_resume_contacts_are_excluded_from_model_input(self) -> None:
         self.sign_in()

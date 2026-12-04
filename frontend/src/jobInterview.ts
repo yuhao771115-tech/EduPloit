@@ -24,7 +24,14 @@ export const emptyTarget: JobTarget = {
 };
 export type Career = Pick<JobTarget, "position" | "major" | "level" | "focus"> & { reason: string };
 export type ImportedResume = { name: string; text: string; target: JobTarget; truncated: boolean };
-export type SavedResume = ImportedResume & { id: string };
+export type ResumeDraft = Partial<Record<
+  "name" | "position" | "phone" | "email" | "city" | "summary" | "education" | "experience" | "projects" | "research" | "skills" | "awards",
+  string
+>>;
+export type SavedResume = ImportedResume & {
+  id: string;
+  document?: { templateId: string; fields: ResumeDraft; updatedAt: string };
+};
 export type InterviewFeeling = "比较放松" | "有一点紧张" | "比较紧张" | "非常紧张";
 export type VideoObservation = { second: number; description: string };
 export type InterviewTurn = { question: string; answer: string; measure: SpeechMeasure; video: VideoObservation[] };

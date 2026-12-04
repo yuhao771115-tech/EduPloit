@@ -57,7 +57,7 @@ export function InterviewToolsPage() {
           </li>
           <li className="agent-teal">
             <AgentTile name="简历修改智能体" mark="简" path={resumeAgentPath}
-              description="填写经历生成 PDF 简历，或上传已有简历获取修改意见。" />
+              description="选择模板填写简历，管理已保存的版本，或上传简历获取修改意见。" />
           </li>
           <li className="agent-indigo">
             <AgentTile name="面试题目练习智能体" mark="题" path={interviewPracticePath}

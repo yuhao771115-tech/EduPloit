@@ -62,13 +62,14 @@ class TemplateSummary(Shape):
     name: str
     description: str
     source_url: str | None
+    design: ResumeDesign
 
 
 @router.get("/templates", response_model=list[TemplateSummary])
 def templates(account: SignedIn) -> list[TemplateSummary]:
     with database.get_engine().connect() as conn:
         rows = conn.execute(text("""
-            SELECT id, name, description, source_url FROM resume_templates ORDER BY sort_order, id
+            SELECT id, name, description, source_url, design FROM resume_templates ORDER BY sort_order, id
         """)).mappings()
         return [TemplateSummary.model_validate(row) for row in rows]
 

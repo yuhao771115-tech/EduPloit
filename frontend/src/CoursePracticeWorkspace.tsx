@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { DemoApiError, demoRequest } from "./demoApi";
+import { FilePicker } from "./FilePicker";
 import { HistoryDeleteButton, useHistoryDeletion } from "./HistoryDelete";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import "./coursePractice.css";
@@ -129,7 +130,7 @@ function AnswerSheet({ initial, onSessionExpired, onSubmitted }: SessionProps & 
                     setAnswers((current) => ({ ...current, [question.id]: event.target.value }))} />
                 {!mark && <div className="practice-photo">
                   <label htmlFor={`${name}-photo`}>上传手写答案</label>
-                  <input id={`${name}-photo`} type="file" accept=".png,.jpg,.jpeg,.webp" onChange={(event) => {
+                  <FilePicker id={`${name}-photo`} chooseLabel="选择图片" accept=".png,.jpg,.jpeg,.webp" onChange={(event) => {
                     const file = event.target.files?.[0];
                     event.target.value = "";
                     if (file) recognizeImage(question, file);

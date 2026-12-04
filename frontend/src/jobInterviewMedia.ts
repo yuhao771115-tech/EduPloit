@@ -1,9 +1,19 @@
 import { recordingFormats, toWave } from "./EnglishAudioRecorder";
-import { blinkAt, closedMouth, type MouthWeights } from "./interviewerFace";
+import { closedMouth, type MouthWeights } from "./interviewerFace";
+import type { InterviewFrameSource } from "./interviewerMotion";
+import { makeVisemeSampler, planVisemes } from "./speechVisemes";
 
 const tickMs = 100;
 const maxAnswerMs = 60_000;
 const speechWindowSeconds = .024;
+const visemeAttackMs = 18;
+const visemeReleaseMs = 45;
+const accentLookback = .200;
+const accentSpacing = .35;
+const accentRatio = 1.3;
+
+export type InterviewVoiceClip = { audio: Blob; text: string; visemes?: ReturnType<typeof planVisemes>; sentenceEnds?: number[] };
+type PlaybackBehavior = { subscribeFrame: InterviewFrameSource; sentenceEnd: () => void };
 
 export type SpeechMeasure = {
   seconds: number;
@@ -36,27 +46,25 @@ function voiceLevels(buffer: AudioBuffer) {
   return levels;
 }
 
-function expressionTiming(levels: number[], reference: number) {
-  const brows: number[] = [];
-  const blinks: number[] = [];
-  let previousSpeech = -Infinity;
-  let lastBrow = -Infinity;
-  let lastBlink = 0;
+function accentTiming(levels: number[], reference: number) {
+  const accents: { time: number; strength: number }[] = [];
+  const wholeWindows = Math.floor(accentLookback / speechWindowSeconds);
+  const partialWindow = accentLookback / speechWindowSeconds - wholeWindows;
+  let previousAccent = -Infinity;
+  let sum = 0;
   for (const [index, level] of levels.entries()) {
-    if (level < reference * .17) continue;
+    const outside = index - wholeWindows - 1;
+    const windows = Math.min(index, wholeWindows) + (outside >= 0 ? partialWindow : 0);
+    const mean = (sum + (levels[outside] ?? 0) * partialWindow) / Math.max(1, windows);
     const time = index * speechWindowSeconds;
-    if (previousSpeech - lastBlink >= 2.7 && time - previousSpeech >= .21) {
-      lastBlink = previousSpeech + .05;
-      blinks.push(lastBlink);
+    if (index > 0 && index + 1 < levels.length && level >= reference * .3 && level > mean * accentRatio
+      && level > levels[index - 1] && level >= levels[index + 1] && time - previousAccent >= accentSpacing) {
+      previousAccent = time;
+      accents.push({ time, strength: Math.min(1, level / reference) });
     }
-    if (time >= .12 && time - lastBrow >= 2.15 && level >= reference * .95
-      && level >= (levels[index - 1] ?? 0) && level >= (levels[index + 1] ?? 0)) {
-      lastBrow = time;
-      brows.push(time - .10);
-    }
-    previousSpeech = time;
+    sum += level - (levels[index - wholeWindows] ?? 0);
   }
-  return { brows, blinks };
+  return accents;
 }
 
 function bandPower(spectrum: Float32Array, binHz: number, low: number, high: number) {
@@ -68,17 +76,30 @@ function bandPower(spectrum: Float32Array, binHz: number, low: number, high: num
 }
 
 export async function playInterviewVoice(
-  audio: Blob, context: AudioContext, signal: AbortSignal, paint: (mouth: MouthWeights) => void,
-  paintEyes?: (brow: number, blink: number) => void,
+  clip: Blob | InterviewVoiceClip, context: AudioContext, signal: AbortSignal, paint: (mouth: MouthWeights) => void,
+  accent?: (strength: number) => void,
+  behavior?: PlaybackBehavior,
 ) {
   await context.resume();
+  const audio = clip instanceof Blob ? clip : clip.audio;
   const buffer = await context.decodeAudioData(await audio.arrayBuffer());
   signal.throwIfAborted();
+  if (!(clip instanceof Blob) && !clip.visemes) {
+    clip.sentenceEnds = [];
+    clip.visemes = planVisemes(clip.text, buffer.duration, clip.sentenceEnds);
+  }
+  const plan = clip instanceof Blob ? undefined : clip.visemes;
+  const sentenceEnds = clip instanceof Blob ? [] : clip.sentenceEnds ?? [];
+  const sampleViseme = plan?.length ? makeVisemeSampler(plan) : undefined;
   const levels = voiceLevels(buffer);
   const sorted = levels.slice().sort((left, right) => left - right);
   const speechLevel = Math.max(.003, sorted[Math.floor((sorted.length - 1) * .82)] ?? 0);
   const silentLevel = Math.max(.0004, speechLevel * .07);
-  const cues = expressionTiming(levels, speechLevel);
+  const noiseFloor = sorted[Math.floor((sorted.length - 1) * .2)] ?? 0;
+  const visemeSilence = Math.max(silentLevel, Math.min(speechLevel * .22, noiseFloor * 2));
+  const accents = accent ? accentTiming(levels, speechLevel) : [];
+  let nextAccent = 0;
+  let nextSentence = 0;
   const track = context.createBufferSource();
   track.buffer = buffer;
   const analyser = context.createAnalyser();
@@ -91,65 +112,96 @@ export async function playInterviewVoice(
   const binHz = context.sampleRate / analyser.fftSize;
   let weights: MouthWeights = closedMouth;
   let animationFrame = 0;
+  let unsubscribeFrame: (() => void) | undefined;
   let previousTime = 0;
   const startsAt = context.currentTime + .04;
-  function animate(now: number) {
-    // Follow the question audio itself. Use a slower release so brief gaps between sounds don't snap the jaw shut.
-    const elapsed = previousTime ? Math.min(70, now - previousTime) : 17;
-    if (elapsed >= 13) {
-      analyser.getFloatFrequencyData(spectrum);
-      const lowVowel = bandPower(spectrum, binHz, 630, 1340);
-      const highVowel = bandPower(spectrum, binHz, 1450, 2650);
-      const vowelPower = lowVowel + highVowel + 1e-10;
-      const front = highVowel / vowelPower;
-      const noise = bandPower(spectrum, binHz, 3100, 5500) / vowelPower;
-      const frication = Math.min(1, Math.max(0, (noise - .26) / .9));
-      const level = Math.min(1, Math.max(0, (rms(analyser, samples) - silentLevel) / (speechLevel - silentLevel)));
-      const speaking = level ** .68 * (1 - .46 * frication);
-      const rounded = Math.min(.7, Math.max(0, .65 - front * 1.3));
-      const spread = Math.min(.56, Math.max(0, front * 1.13 - .46));
-      const open = speaking * Math.min(1, Math.max(0, (speaking - .23) / .66)) * (1 - .33 * rounded);
-      const remaining = speaking - open;
-      const target: MouthWeights = [
-        1 - speaking, open, remaining * rounded, remaining * spread, remaining * (1 - rounded - spread),
-      ];
-      const opening = target[0] < weights[0] || target[1] > weights[1];
-      const blend = 1 - Math.exp(-elapsed / (opening ? 24 : 62));
-      weights = [
-        weights[0] + (target[0] - weights[0]) * blend,
-        weights[1] + (target[1] - weights[1]) * blend,
-        weights[2] + (target[2] - weights[2]) * blend,
-        weights[3] + (target[3] - weights[3]) * blend,
-        weights[4] + (target[4] - weights[4]) * blend,
-      ];
-      paint(weights);
-      if (paintEyes) {
-        const time = context.currentTime - startsAt;
-        const browStart = cues.brows.find((start) => time >= start && time <= start + .60);
-        const blinkStart = cues.blinks.find((start) => time >= start && time <= start + .22);
-        const brow = browStart === undefined ? 0 : Math.sin(Math.PI * (time - browStart) / .60) ** 2;
-        paintEyes(brow, blinkStart === undefined ? 0 : blinkAt(time - blinkStart));
-      }
-      previousTime = now;
-    }
-    animationFrame = window.requestAnimationFrame(animate);
+
+  function readFrication(vowelPower: number) {
+    const noise = bandPower(spectrum, binHz, 3100, 5500) / vowelPower;
+    return Math.min(1, Math.max(0, (noise - .26) / .9));
   }
 
-  const stop = () => track.stop();
+  function visemeFrication() {
+    analyser.getFloatFrequencyData(spectrum);
+    const vowelPower = bandPower(spectrum, binHz, 630, 1340) + bandPower(spectrum, binHz, 1450, 2650) + 1e-10;
+    return readFrication(vowelPower);
+  }
+
+  function energyTarget(level: number): MouthWeights {
+    analyser.getFloatFrequencyData(spectrum);
+    const lowVowel = bandPower(spectrum, binHz, 630, 1340);
+    const highVowel = bandPower(spectrum, binHz, 1450, 2650);
+    const vowelPower = lowVowel + highVowel + 1e-10;
+    const front = highVowel / vowelPower;
+    const speaking = level ** .68 * (1 - .46 * readFrication(vowelPower));
+    const rounded = Math.min(.7, Math.max(0, .65 - front * 1.3));
+    const spread = Math.min(.56, Math.max(0, front * 1.13 - .46));
+    const open = speaking * Math.min(1, Math.max(0, (speaking - .23) / .66)) * (1 - .33 * rounded);
+    const remaining = speaking - open;
+    return [1 - speaking, open, remaining * rounded, remaining * spread, remaining * (1 - rounded - spread)];
+  }
+
+  function animate(now: number) {
+    if (signal.aborted) return;
+    const elapsed = previousTime ? Math.min(70, now - previousTime) : 17;
+    if (elapsed >= 13) {
+      const time = context.currentTime - startsAt;
+      while (nextAccent < accents.length && time >= accents[nextAccent].time) {
+        const cue = accents[nextAccent++];
+        if (time - cue.time <= .12) accent?.(cue.strength);
+      }
+      while (nextSentence < sentenceEnds.length && time >= sentenceEnds[nextSentence]) {
+        if (time - sentenceEnds[nextSentence++] <= .12) behavior?.sentenceEnd();
+      }
+      const level = Math.min(1, Math.max(0, (rms(analyser, samples) - silentLevel) / (speechLevel - silentLevel)));
+      const target = sampleViseme
+        ? (levels[Math.floor(time / speechWindowSeconds)] ?? 0) <= visemeSilence
+          ? closedMouth : sampleViseme(time, level, visemeFrication)
+        : energyTarget(level);
+      if (sampleViseme && target[0] === 1) {
+        weights = closedMouth;
+      } else {
+        const opening = target[0] < weights[0] || target[1] > weights[1];
+        const timeConstant = sampleViseme ? (opening ? visemeAttackMs : visemeReleaseMs) : (opening ? 24 : 62);
+        const blend = 1 - Math.exp(-elapsed / timeConstant);
+        weights = [
+          weights[0] + (target[0] - weights[0]) * blend,
+          weights[1] + (target[1] - weights[1]) * blend,
+          weights[2] + (target[2] - weights[2]) * blend,
+          weights[3] + (target[3] - weights[3]) * blend,
+          weights[4] + (target[4] - weights[4]) * blend,
+        ];
+      }
+      paint(weights);
+      previousTime = now;
+    }
+    if (!behavior) animationFrame = window.requestAnimationFrame(animate);
+  }
+
+  function stopFrames() {
+    unsubscribeFrame?.();
+    unsubscribeFrame = undefined;
+    if (!behavior) window.cancelAnimationFrame(animationFrame);
+  }
+
+  const stop = () => {
+    stopFrames();
+    track.stop();
+  };
   try {
     await new Promise<void>((resolve) => {
       track.onended = () => resolve();
       track.start(startsAt);
-      animationFrame = window.requestAnimationFrame(animate);
+      if (behavior) unsubscribeFrame = behavior.subscribeFrame(animate);
+      else animationFrame = window.requestAnimationFrame(animate);
       signal.addEventListener("abort", stop, { once: true });
     });
   } finally {
     signal.removeEventListener("abort", stop);
-    window.cancelAnimationFrame(animationFrame);
+    stopFrames();
     track.disconnect();
     analyser.disconnect();
     paint(closedMouth);
-    paintEyes?.(0, 0);
   }
 }
 

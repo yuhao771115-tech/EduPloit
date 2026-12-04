@@ -1,10 +1,17 @@
+/// <reference types="vite/client" />
 import { useEffect, useRef, useState } from "react";
 import { DemoApiError } from "./demoApi";
-import { blinkAt, interviewerPortrait, makeInterviewerEyes, makeInterviewerMouth } from "./interviewerFace";
+import { makeInterviewerBehavior } from "./interviewerBehavior";
+import type { InterviewerBehavior } from "./interviewerBehavior";
+import { closedMouth, interviewerPortrait, makeInterviewerEyes, makeInterviewerMouth } from "./interviewerFace";
+import type { MouthWeights } from "./interviewerFace";
+import { makeInterviewerMotion } from "./interviewerMotion";
+import { makeInterviewerWarp } from "./interviewerWarp";
+import type { InterviewerWarp } from "./interviewerWarp";
 import { jobRequest, maxInterviewRounds, requestInterviewVoice } from "./jobInterview";
 import type { InterviewFeeling, InterviewReport, InterviewTurn, JobTarget, VideoObservation } from "./jobInterview";
 import { playInterviewVoice, recordInterview } from "./jobInterviewMedia";
-import type { ActiveRecording, InterviewRecording } from "./jobInterviewMedia";
+import type { ActiveRecording, InterviewRecording, InterviewVoiceClip } from "./jobInterviewMedia";
 
 type Phase = "devices" | "connecting" | "asking" | "speaking"
   | "preparing-voice" | "voice-retrying" | "ready" | "recording" | "transcribing"
@@ -19,6 +26,12 @@ const phaseLabels: Record<Phase, string> = {
   review: "记录你的面试感受", reporting: "正在整理报告…", complete: "面试已完成",
 };
 
+const behaviorByPhase: Record<Phase, InterviewerBehavior | null> = {
+  devices: "idle", connecting: "idle", ready: "idle", "transcript-error": "idle", "question-error": "idle",
+  asking: "thinking", "preparing-voice": "reacting", "voice-retrying": "reacting", speaking: "speaking",
+  recording: "listening", transcribing: "listening", review: null, reporting: null, complete: null,
+};
+
 export function InterviewSession({ target, onSessionExpired }: { target: JobTarget; onSessionExpired: () => void }) {
   const [phase, setPhase] = useState<Phase>("devices");
   const [error, setError] = useState("");
@@ -28,11 +41,17 @@ export function InterviewSession({ target, onSessionExpired }: { target: JobTarg
   const [report, setReport] = useState<InterviewReport | null>(null);
   const [cameraFeedback, setCameraFeedback] = useState(true);
   const [cameraActive, setCameraActive] = useState(false);
+  const motionLayer = useRef<HTMLDivElement>(null);
+  const warpCanvas = useRef<HTMLCanvasElement>(null);
+  const warpRenderer = useRef<InterviewerWarp | null>(null);
+  const motion = useRef<ReturnType<typeof makeInterviewerMotion> | null>(null);
+  const behavior = useRef<ReturnType<typeof makeInterviewerBehavior> | null>(null);
+  const speechMouth = useRef<MouthWeights>(closedMouth);
   const mouthCanvas = useRef<HTMLCanvasElement>(null);
   const paintMouth = useRef<Awaited<ReturnType<typeof makeInterviewerMouth>>>(undefined);
   const eyesCanvas = useRef<HTMLCanvasElement>(null);
   const paintEyes = useRef<Awaited<ReturnType<typeof makeInterviewerEyes>>>(undefined);
-  const voiceClip = useRef<{ question: string; audio: Blob } | null>(null);
+  const voiceClip = useRef<InterviewVoiceClip | null>(null);
   const playback = useRef<AbortController | null>(null);
   const camera = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
@@ -59,6 +78,44 @@ export function InterviewSession({ target, onSessionExpired }: { target: JobTarg
   useEffect(() => {
     const controller = new AbortController();
     lifetime.current = controller;
+    const layer = motionLayer.current;
+    const director = makeInterviewerBehavior();
+    behavior.current = director;
+    const driver = layer ? makeInterviewerMotion(layer, undefined, (now, headYaw) => {
+      const mouth = director.getState() === "speaking" ? speechMouth.current : closedMouth;
+      director.mouthOpening(mouth[1] + .48 * mouth[2] + .41 * mouth[3] + .22 * mouth[4], now);
+      const frame = director.sample(now, headYaw);
+      paintMouth.current?.(mouth, frame.smile);
+      paintEyes.current?.(frame.browLift, frame.blink, frame.eyeX, frame.gazeY, frame.brow);
+      return frame;
+    }) : null;
+    motion.current = driver;
+    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
+    function syncMotion() {
+      if (preference.matches) {
+        driver?.stop();
+        paintMouth.current?.(closedMouth);
+        paintEyes.current?.(0, 0);
+        if (warpCanvas.current) delete warpCanvas.current.dataset.ready;
+      } else if (layer?.isConnected) {
+        driver?.start();
+        if (warpCanvas.current && warpRenderer.current) warpCanvas.current.dataset.ready = "true";
+      }
+    }
+    syncMotion();
+    preference.addEventListener("change", syncMotion);
+    if (driver) controller.signal.addEventListener("abort", driver.stop, { once: true });
+    if (import.meta.env.DEV) {
+      const order: InterviewerBehavior[] = ["idle", "listening", "thinking", "speaking", "reacting"];
+      window.addEventListener("keydown", (event) => {
+        if (!event.altKey || !event.shiftKey || event.code !== "KeyY" || event.repeat || !layer?.isConnected) return;
+        event.preventDefault();
+        const next = order[(order.indexOf(director.getState()) + 1) % order.length];
+        director.setState(next);
+        const label = layer.parentElement?.querySelector("[data-interviewer-behavior]");
+        if (label) label.textContent = next;
+      }, { signal: controller.signal });
+    }
     if (mouthCanvas.current) {
       void makeInterviewerMouth(mouthCanvas.current).then((paint) => {
         if (!controller.signal.aborted) paintMouth.current = paint;
@@ -69,8 +126,33 @@ export function InterviewSession({ target, onSessionExpired }: { target: JobTarg
         if (!controller.signal.aborted) paintEyes.current = paint;
       }).catch(() => {});
     }
+    const stage = warpCanvas.current;
+    const mouthSource = mouthCanvas.current;
+    const eyeSource = eyesCanvas.current;
+    if (stage && mouthSource && eyeSource && driver) {
+      void makeInterviewerWarp(stage, mouthSource, eyeSource).then((warp) => {
+        if (!warp) return;
+        if (controller.signal.aborted) {
+          warp.dispose();
+          return;
+        }
+        warpRenderer.current = warp;
+        driver.attachWarp(warp);
+        if (driver.running()) stage.dataset.ready = "true";
+        stage.addEventListener("webglcontextlost", () => {
+          delete stage.dataset.ready;
+          driver.attachWarp(null);
+        }, { once: true, signal: controller.signal });
+      }).catch(() => {});
+    }
     return () => {
+      preference.removeEventListener("change", syncMotion);
       controller.abort();
+      driver?.attachWarp(null);
+      warpRenderer.current?.dispose();
+      warpRenderer.current = null;
+      motion.current = null;
+      behavior.current = null;
       paintMouth.current = undefined;
       paintEyes.current = undefined;
       stopDevices();
@@ -78,27 +160,9 @@ export function InterviewSession({ target, onSessionExpired }: { target: JobTarg
   }, []);
 
   useEffect(() => {
-    if (phase !== "recording" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    let timer = 0;
-    let frame = 0;
-    function scheduleBlink() {
-      timer = window.setTimeout(() => {
-        const start = performance.now();
-        function draw(now: number) {
-          const time = (now - start) / 1000;
-          paintEyes.current?.(0, blinkAt(time));
-          if (time < .22) frame = window.requestAnimationFrame(draw);
-          else scheduleBlink();
-        }
-        frame = window.requestAnimationFrame(draw);
-      }, 3650 + Math.random() * 2300);
-    }
-    scheduleBlink();
-    return () => {
-      window.clearTimeout(timer);
-      window.cancelAnimationFrame(frame);
-      paintEyes.current?.(0, 0);
-    };
+    const next = behaviorByPhase[phase];
+    if (next) behavior.current?.setState(next);
+    else motion.current?.stop();
   }, [phase]);
 
   function failure(reason: unknown, next: Phase) {
@@ -171,15 +235,19 @@ export function InterviewSession({ target, onSessionExpired }: { target: JobTarg
     setError("");
     try {
       const cached = voiceClip.current;
-      const clip = cached?.question === prompt
-        ? cached.audio
-        : await requestInterviewVoice(prompt, signal, () => setPhase("voice-retrying"));
+      const clip = cached?.text === prompt ? cached : {
+        text: prompt,
+        audio: await requestInterviewVoice(prompt, signal, () => setPhase("voice-retrying")),
+      };
       signal.throwIfAborted();
-      voiceClip.current = { question: prompt, audio: clip };
+      voiceClip.current = clip;
       setPhase("speaking");
-      const useExpressions = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      await playInterviewVoice(clip, context, signal, (mouth) => paintMouth.current?.(mouth),
-        useExpressions ? (brow, blink) => paintEyes.current?.(brow, blink) : undefined);
+      await playInterviewVoice(clip, context, signal,
+        (mouth) => { speechMouth.current = mouth; },
+        (strength) => { if (behavior.current?.getState() === "speaking") motion.current?.accent(strength); }, {
+          subscribeFrame: (tick) => motion.current?.subscribeFrame(tick) ?? (() => {}),
+          sentenceEnd: () => behavior.current?.sentenceEnd(),
+        });
       if (!signal.aborted) void record(prompt);
     } catch (reason) {
       if (!signal.aborted) failure(reason, "ready");
@@ -253,6 +321,7 @@ export function InterviewSession({ target, onSessionExpired }: { target: JobTarg
   }
 
   function end() {
+    motion.current?.stop();
     stopDevices();
     setCameraActive(false);
     setError("");
@@ -317,10 +386,18 @@ export function InterviewSession({ target, onSessionExpired }: { target: JobTarg
     <section className="interview-session">
       <div className="interview-stage">
         <div className="interview-feed">
-          <img className="interview-host-portrait" src={interviewerPortrait} alt="数字人面试官" />
-          <canvas className="interview-host-mouth" ref={mouthCanvas} aria-hidden="true" />
-          <canvas className="interview-host-eyes" ref={eyesCanvas} aria-hidden="true" />
+          <div className="interview-host-motion" ref={motionLayer}>
+            <img className="interview-host-portrait" src={interviewerPortrait} alt="数字人面试官" />
+            <canvas className="interview-host-mouth" ref={mouthCanvas} aria-hidden="true" />
+            <canvas className="interview-host-eyes" ref={eyesCanvas} aria-hidden="true" />
+            <canvas className="interview-host-stage" ref={warpCanvas} aria-hidden="true" />
+          </div>
           <span className="interview-feed-label">数字人面试官</span>
+          {import.meta.env.DEV && <span data-interviewer-behavior title="Alt+Shift+Y 切换行为"
+            style={{ position: "absolute", top: 10, right: 10, borderRadius: 6, padding: ".25rem .5rem",
+              background: "#211d38df", color: "white", fontSize: ".8rem" }}>
+            {behaviorByPhase[phase]}
+          </span>}
         </div>
         <div className="interview-feed interview-camera">
           <video ref={camera} autoPlay playsInline muted aria-label="你的摄像头预览" />

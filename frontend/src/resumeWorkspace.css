@@ -6,35 +6,111 @@
 .resume-fields legend { padding: 0; margin-bottom: 10px; font-size: 16px; font-weight: 700; }
 .resume-field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .resume-field-grid label { display: grid; min-width: 0; align-content: start; gap: 6px; font-size: 14px; }
+.resume-field-grid .input-group { margin-top: 0; }
 .resume-field-grid input, .resume-field-grid textarea { box-sizing: border-box; width: 100%; min-width: 0; }
 .resume-field-grid textarea { resize: vertical; }
-.resume-field-grid small, .resume-template small { color: var(--muted); }
-.resume-format-hint { margin: 0 0 10px; font-size: 13px; color: var(--muted); }
+.resume-field-grid small { color: var(--muted); }
+.resume-format-hint { margin: 0; font-size: 13px; color: var(--muted); }
 .resume-action { justify-self: start; }
 .resume-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.resume-dialog {
-  box-sizing: border-box; width: min(850px, calc(100vw - 26px)); max-height: calc(100dvh - 30px);
-  padding: clamp(14px, 3vw, 24px); border: 1px solid var(--line); border-radius: 16px; color: inherit;
-  background: white; box-shadow: 0 20px 70px #1c2b4e33;
+
+.resume-gallery, .resume-library, .resume-editor, .resume-editor-bar { display: grid; gap: 16px; }
+.resume-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+.resume-toolbar :is(h2, h3, p) { margin: 0; overflow-wrap: anywhere; }
+.resume-toolbar h2 { font-size: 21px; }
+.resume-toolbar h2 + p { margin-top: 4px; font-size: 14px; }
+.resume-toolbar .resume-actions { flex-shrink: 0; max-width: 100%; }
+.resume-workspace :is(.error, [role="status"]) { margin-block: 0; }
+
+.resume-template-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.resume-workspace .resume-template-card {
+  width: 100%; min-width: 0; height: 100%; display: grid; grid-template-rows: auto 1fr; padding: 0;
+  text-align: start; overflow: hidden; color: var(--ink); background: #fff;
+  border: 1px solid var(--line); border-radius: 13px; transition: background-color 150ms, border-color 150ms;
 }
-.resume-dialog::backdrop { background: #17253c85; }
-.resume-dialog-header, .resume-dialog-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.resume-dialog-header h2 { margin: 0; }
-.resume-dialog-footer { justify-content: flex-end; margin-top: 14px; }
-.resume-dialog-grid { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.4fr); gap: 15px; margin-top: 14px; }
-.resume-template-list { display: grid; align-content: start; gap: 8px; }
-.resume-template {
-  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center;
-  gap: 12px; padding: 12px; border-radius: 10px; border: 1px solid var(--line); cursor: pointer;
+.resume-workspace .resume-template-card:hover { border-color: var(--accent-line); background: #fbf9ff; }
+.resume-template-card:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+.resume-template-thumb {
+  display: grid; place-items: center; aspect-ratio: 1.15; padding: 12px;
+  background: #f2f2fa; color: var(--muted); font-size: 13px;
 }
-.resume-template:has(input:checked) { border-color: #69a9a0; background: #eef8f5; }
-.resume-template strong, .resume-template small { display: block; }
-.resume-template small { margin-top: 3px; }
-.resume-template input { margin: 0; accent-color: #0e6c63; }
-.resume-preview { min-width: 0; margin: 0; padding: 12px; background: #eef2f6; border-radius: 10px; }
-.resume-preview figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; margin-bottom: 9px; font-size: 13px; }
-.resume-preview-links { display: flex; gap: 12px; }
-.resume-preview img { display: block; margin-inline: auto; max-width: 100%; max-height: 58dvh; object-fit: contain; box-shadow: 0 3px 14px #273a542a; }
+.resume-template-thumb img {
+  grid-area: 1 / 1; display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain;
+  object-position: center; filter: drop-shadow(0 2px 4px #242a4d29);
+}
+.resume-template-info { display: grid; grid-template-rows: auto 1fr auto; gap: 5px; min-width: 0; padding: 12px; }
+.resume-template-info strong { font-size: 16px; }
+.resume-template-info > span { color: var(--muted); font-size: 13px; font-weight: 400; }
+.resume-template-info .resume-template-choose { color: var(--accent-hover); font-weight: 700; }
+
+.resume-editor { grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+.resume-editor-bar { gap: 8px; padding: 10px 16px; box-shadow: none; }
+.resume-editor-bar h2 { font-size: 18px; }
+.resume-paper {
+  box-sizing: border-box; margin: 0; padding: clamp(16px, 4vw, 42px);
+  display: grid; align-content: start; gap: var(--resume-section-gap); min-width: 0; width: 100%;
+  border: 1px solid var(--line); border-radius: 6px; background: #fff;
+  box-shadow: var(--surface-shadow); color: #243246;
+}
+.resume-paper-header { display: grid; gap: 6px; padding-bottom: 10px; }
+.resume-paper[data-centered="true"] .resume-paper-header input { text-align: center; }
+.resume-paper[data-layout="header"] .resume-paper-header,
+.resume-paper[data-layout="band"] .resume-paper-header { border-bottom: 2px solid var(--resume-accent); }
+.resume-paper[data-layout="band"] { border-top: 12px solid var(--resume-accent); }
+.resume-paper[data-layout="banner"] .resume-paper-header {
+  padding: 16px; background: var(--resume-accent); color: #fff;
+}
+.resume-paper-contacts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.resume-paper :is(input, textarea) {
+  display: block; box-sizing: border-box; min-width: 0; width: 100%; margin: 0;
+  padding: 5px 7px; color: inherit; background: #fafaff;
+  border: 1px solid #e4e3f1; border-radius: 5px; font: inherit;
+}
+.resume-paper :is(input, textarea)::placeholder { color: #636b82; opacity: 1; }
+.resume-paper :is(input, textarea):hover { border-color: var(--accent-line); }
+.resume-paper :is(input, textarea):focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.resume-paper-header .resume-name { font-size: var(--resume-name-size); font-weight: 700; color: var(--resume-accent); }
+.resume-paper-header .resume-name::placeholder { color: var(--resume-accent); }
+.resume-paper-header .resume-position { font-size: 16px; }
+.resume-paper-contacts input { font-size: 13px; }
+.resume-paper[data-layout="banner"] .resume-paper-header input {
+  color: white; background: #ffffff12; border-color: #ffffff55;
+}
+.resume-paper[data-layout="banner"] input::placeholder { color: #e9eef8; }
+.resume-paper-body { display: grid; gap: var(--resume-section-gap); }
+.resume-paper-section { display: grid; gap: 6px; min-width: 0; }
+.resume-paper-section > span { color: var(--resume-accent); font-size: 16px; font-weight: 700; }
+.resume-paper-section textarea { min-height: 54px; resize: vertical; font-size: 14px; line-height: 1.55; field-sizing: content; }
+.resume-paper:is([data-layout="scholar"], [data-layout="section"]) .resume-paper-section > span {
+  border-bottom: 1px solid var(--resume-accent); padding-bottom: 4px;
+}
+.resume-paper[data-layout="marker"] .resume-paper-section > span::after {
+  content: ""; display: block; margin-top: 4px; width: 12%; height: 2px; background: var(--resume-accent);
+}
+.resume-paper:is([data-layout="banner"], [data-layout="portfolio"]) .resume-paper-section > span { padding: 3px 8px; }
+.resume-paper[data-layout="banner"] .resume-paper-section > span { color: white; background: var(--resume-accent); }
+.resume-paper[data-layout="portfolio"] .resume-paper-section > span {
+  border-left: 3px solid var(--resume-accent); background: color-mix(in srgb, var(--resume-accent) 9%, white);
+}
+
+.resume-library-grid { display: grid; grid-template-columns: minmax(170px, 1fr) minmax(0, 2.4fr); gap: 14px; align-items: start; }
+.resume-library-list { list-style: none; display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; }
+.resume-library-list .resume-library-item {
+  display: grid; gap: 2px; width: 100%; min-width: 0; overflow-wrap: anywhere; text-align: start;
+}
+.resume-library-item small { font-weight: 400; color: var(--muted); }
+.resume-library-item[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-line); }
+.resume-library-detail { min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 10px; }
+.resume-library-detail h3 { font-size: 16px; }
+.resume-library-detail .resume-delete { color: #922535; }
+.resume-library-detail .resume-delete:hover { background: #fff0f1; border-color: #e6bac0; }
+.resume-library-text, .resume-original p {
+  margin: 12px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6;
+}
+.resume-original { font-size: 14px; min-width: 0; }
+.resume-original summary { cursor: pointer; color: var(--accent-hover); }
+.resume-empty { margin: 0; padding: 20px; border-radius: 10px; background: #f6f5fb; color: var(--muted); }
+
 .resume-review { gap: 10px; overflow-wrap: anywhere; }
 .resume-review :is(h2, h3, h4, p, ul, ol) { margin: 0; }
 .resume-review ul, .resume-suggestions { padding-left: 1.35rem; }
@@ -43,8 +119,16 @@
 .resume-suggestions blockquote { margin: 6px 0; padding-left: 10px; border-left: 2px solid #82aea8; color: var(--muted); }
 .resume-suggestions p + p { margin-top: 4px; }
 
+@media (max-width: 1050px) {
+  .resume-template-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .resume-template-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 600px) {
-  .resume-field-grid, .resume-dialog-grid { grid-template-columns: minmax(0, 1fr); }
-  .resume-template-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .resume-preview img { max-height: 42dvh; }
+  .resume-field-grid, .resume-library-grid { grid-template-columns: minmax(0, 1fr); }
+  .resume-template-thumb { padding: 8px; }
+  .resume-gallery, .resume-library { padding: 14px; }
+  .resume-editor-bar { padding-inline: 12px; }
+  .resume-paper-contacts { grid-template-columns: minmax(0, 1fr); }
 }
