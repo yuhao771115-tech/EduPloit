@@ -3,6 +3,8 @@ import base64
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
+import re
+from typing import Literal
 from urllib.parse import urlsplit, urlunsplit
 import wave
 
@@ -16,19 +18,29 @@ from app.settings import get_settings
 ASSETS = Path(__file__).with_name("assets")
 RATE = 24_000
 MAX_AUDIO_BYTES = 4 * 1024 * 1024
+SQL_WORDS = frozenset((
+    "SELECT FROM WHERE JOIN INNER LEFT RIGHT ON GROUP BY HAVING ORDER LIMIT DISTINCT "
+    "UNION INSERT UPDATE DELETE VALUES COUNT NULL AND OR NOT AS IS IN"
+).split())
+SPELLED_INITIALS = frozenset("API BFS DFS FIFO HTTP HTTPS IP LIFO SQL TCP UDP URL".split())
+LATIN_TOKEN = re.compile(r"[A-Za-z0-9_]+")
+LANGUAGE_BOUNDARY = re.compile(r"(?<=[\u3400-\u9fff])(?=[A-Za-z])|(?<=[A-Za-z])(?=[\u3400-\u9fff])")
 
 
 @dataclass(frozen=True)
 class Voice:
     file: str
+    presenter_name: str
     name: str
     provider_id: str
-    mouth: tuple[float, float]
+    mouth: tuple[float, float] | None
+    show_voice_name: bool = True
 
 
 VOICES: dict[Presenter, Voice] = {
-    "male": Voice("tutor-male", "晨煦", "Ethan", (.499, .382)),
-    "female": Voice("tutor-female", "芊悦", "Cherry", (.508, .402)),
+    "male": Voice("tutor-male", "男助教", "晨煦", "Ethan", (.499, .382)),
+    "female": Voice("tutor-female", "女助教", "芊悦", "Cherry", (.508, .402)),
+    "dafeiyu": Voice("dafeiyu", "戴菲钰", "邻家妹妹", "Nini", None, show_voice_name=False),
 }
 
 
@@ -73,12 +85,23 @@ async def download_audio(client: httpx.AsyncClient, raw_url: str) -> bytes:
         raise ProviderFailure("暂时无法下载配音，请重新生成。", transient=retryable) from error
 
 
-async def synthesize(client: httpx.AsyncClient, narration: str, voice: Voice) -> bytes:
+def spoken_token(match: re.Match[str]) -> str:
+    token = match[0]
+    if token in SQL_WORDS:
+        return token.lower()
+    if token in SPELLED_INITIALS:
+        return " ".join(token)
+    return token
+
+
+async def synthesize(
+    client: httpx.AsyncClient, narration: str, voice: Voice, *, language: Literal["Chinese", "Auto"] = "Chinese",
+) -> bytes:
     output = await request_json(
         "POST", "/services/aigc/multimodal-generation/generation",
         payload={
             "model": get_settings().dashscope_tts_model,
-            "input": {"text": narration, "voice": voice.provider_id, "language_type": "Chinese"},
+            "input": {"text": narration, "voice": voice.provider_id, "language_type": language},
         },
         asynchronous=False, timeout=35,
     )
@@ -98,10 +121,12 @@ async def voice_lesson(plan: LessonPlan, presenter: Presenter) -> list[bytes]:
     limit = asyncio.Semaphore(3)
     async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
         async def clip(narration: str) -> bytes:
+            spoken = LANGUAGE_BOUNDARY.sub(" ", LATIN_TOKEN.sub(spoken_token, narration))
+            language = "Auto" if re.search(r"[A-Za-z]", spoken) else "Chinese"
             for attempt in range(3):
                 try:
                     async with limit:
-                        return await synthesize(client, narration, voice)
+                        return await synthesize(client, spoken, voice, language=language)
                 except ProviderFailure as error:
                     if not error.transient or attempt == 2:
                         raise

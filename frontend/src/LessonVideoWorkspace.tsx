@@ -13,6 +13,10 @@ const example = "我知道队列先进先出，但没弄懂广度优先搜索为
 const presenters = [
   { id: "male", name: "男助教", voice: "晨煦" },
   { id: "female", name: "女助教", voice: "芊悦" },
+  {
+    id: "dafeiyu", name: "大肥鱼", subtitle: "戴菲钰", voice: "邻家妹妹",
+    image: new URL("./assets/lesson-video/dafeiyu.png", import.meta.url).href,
+  },
 ] as const;
 type Presenter = typeof presenters[number]["id"];
 type Status = "queued" | "planning" | "voicing" | "rendering" | "succeeded" | "failed";
@@ -162,8 +166,9 @@ export function LessonVideoWorkspace({ onSessionExpired }: { onSessionExpired: (
             <div className="lesson-presenter-grid">
               {presenters.map((item) => (
                 <label className="lesson-presenter" data-selected={presenter === item.id} key={item.id}>
-                  <img alt="" width={72} height={72} src={`${assetBase}/presenters/${item.id}/image`} />
-                  <span><strong>{item.name}</strong><small>{item.voice}</small></span>
+                  <img alt="" width={72} height={72}
+                    src={"image" in item ? item.image : `${assetBase}/presenters/${item.id}/image`} />
+                  <span><strong>{item.name}</strong><small>{"subtitle" in item ? item.subtitle : item.voice}</small></span>
                   <input type="radio" name="presenter" value={item.id} checked={presenter === item.id}
                     onChange={() => changeRequest(prompt, item.id)} />
                 </label>
@@ -173,7 +178,8 @@ export function LessonVideoWorkspace({ onSessionExpired }: { onSessionExpired: (
           <div className="lesson-voice">
             <span>试听{chosen.voice}</span>
             <audio key={presenter} aria-label={`试听${chosen.voice}配音`}
-              src={`${assetBase}/presenters/${presenter}/sample`} controls preload="none" />
+              src={`${assetBase}/presenters/${presenter}/sample?voice=${encodeURIComponent(chosen.voice)}`}
+              controls preload="none" />
           </div>
           {error && <p className="error" role="alert">{error}</p>}
           <button type="submit" className="primary media-generate" disabled={submitting || prompt.trim().length < 2}>

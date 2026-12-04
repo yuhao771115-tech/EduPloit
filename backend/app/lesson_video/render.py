@@ -9,7 +9,7 @@ import subprocess
 import wave
 from uuid import UUID
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from app.lesson_video.lesson import BFS_TRACE, EDGES
 from app.lesson_video.models import LessonPlan, LessonScene, Presenter
@@ -197,12 +197,13 @@ def frame_image(
     draw.ellipse((951, 159, 1213, 421), fill="#294A61")
     ax, ay = 942, 146
     frame.alpha_composite(avatar, (ax, ay))
-    if mouth:
+    if mouth and voice.mouth is not None:
         x, y = (ax + round(avatar.width * voice.mouth[0]), ay + round(avatar.height * voice.mouth[1]))
         frame.alpha_composite(mouth_sprite(mouth), (x - 12, y - 2))
 
-    fitted(draw, "男助教" if presenter == "male" else "女助教", (947, 444, 268, 45), path, 27, "#F0F6FA", center=True)
-    fitted(draw, voice.name, (947, 493, 268, 26), path, 18, "#B3CCD9", center=True)
+    fitted(draw, voice.presenter_name, (947, 444, 268, 45), path, 27, "#F0F6FA", center=True)
+    if voice.show_voice_name:
+        fitted(draw, voice.name, (947, 493, 268, 26), path, 18, "#B3CCD9", center=True)
     draw.rounded_rectangle((46, 577, 1234, 676), radius=16, fill="#172B41")
     fitted(draw, caption, (86, 588, 1108, 77), path, 31, "#FAFCFF", center=True)
     return frame.convert("RGB")
@@ -244,12 +245,13 @@ def render_video(plan: LessonPlan, clips: list[bytes], presenter: Presenter, fol
     if not 1 <= seconds <= 180:
         raise RenderFailure("配音时长异常，请将需求集中在一个知识点后重试。")
     try:
-        with Image.open(ASSETS / (VOICES[presenter].file + ".png")) as source:
-            avatar = source.convert("RGBA").resize((276, 276), Image.Resampling.LANCZOS)
+        voice = VOICES[presenter]
+        with Image.open(ASSETS / f"{voice.file}.png") as source:
+            avatar = ImageOps.pad(source.convert("RGBA"), (276, 276), Image.Resampling.LANCZOS)
         manifest = ["ffconcat version 1.0"]
         last_frame = ""
         for index, ((scene_number, scene, line), pcm) in enumerate(zip(captions, all_clips, strict=True)):
-            states = mouth_states(pcm)
+            states = mouth_states(pcm) if voice.mouth is not None else [0] * (len(pcm) // FRAME_BYTES)
             for state in sorted(set(states)):
                 visual = frame_image(plan, scene, scene_number, line, presenter, avatar, path, state)
                 visual.save(folder / f"frame_{index:02d}_{state}.png", compress_level=2)

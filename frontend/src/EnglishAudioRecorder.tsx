@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-const recordingFormats = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"];
+export const recordingFormats = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"];
 const recordingLimitMs = 60_000;
 
 type Recording = { stream?: MediaStream; recorder?: MediaRecorder; timer?: number };
@@ -11,7 +11,7 @@ function release(recording: Recording) {
   recording.stream?.getTracks().forEach((track) => track.stop());
 }
 
-async function toWave(audio: Blob): Promise<Blob> {
+export async function toWave(audio: Blob): Promise<Blob> {
   const context = new AudioContext();
   try {
     const decoded = await context.decodeAudioData(await audio.arrayBuffer());

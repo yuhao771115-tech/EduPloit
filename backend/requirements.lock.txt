@@ -57,6 +57,7 @@ python-multipart==0.0.34
 python-pptx==1.0.2
 PyYAML==6.0.3
 redis==8.1.0
+reportlab==4.5.1
 requests==2.34.2
 requests-toolbelt==1.0.0
 six==1.17.0

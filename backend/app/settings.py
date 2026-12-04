@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     lesson_video_dir: Path = Path(__file__).resolve().parents[2] / ".tools" / "lesson-videos"
     lesson_video_ffmpeg: str = "ffmpeg"
     lesson_video_font: Path | None = None
+    resume_font: Path | None = None
     presentation_template_dir: Path = Path(__file__).resolve().parents[2] / ".tools" / "presentation-template-library"
 
     @property

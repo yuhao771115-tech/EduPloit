@@ -72,7 +72,7 @@ export function ChatWorkspace(props: ChatProps) {
   const custom = props.mode === "custom" ? props.agent : undefined;
   const tutor = mode === "tutor";
   const english = mode === "english";
-  const title = custom?.name ?? (english ? "英语练习智能体" : tutor ? "课程辅导智能体" : "课程学习");
+  const title = custom?.name ?? (english ? "英语练习智能体" : tutor ? "课程辅导智能体" : "多模态资源学习");
   const api = `/chat/${mode}/threads`;
   const scopeQuery = custom ? `?agent_id=${encodeURIComponent(custom.id)}` : "";
   const [params, setParams] = useSearchParams();

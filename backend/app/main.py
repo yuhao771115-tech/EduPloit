@@ -15,6 +15,7 @@ from app.course_resources import router as course_resources_router
 from app.course_resource_worker import poll_course_resources
 from app.custom_agents import router as custom_agents_router
 from app.database import get_engine
+from app.job_interview import router as job_interview_router
 from app.diagram_agent import router as diagram_router
 from app.knowledge_graph import router as knowledge_graph_router
 from app.learning_chat.router import router as learning_chat_router
@@ -27,6 +28,7 @@ from app.presentation_agent.router import router as presentation_router
 from app.profile_demo.router import router as profile_demo_router
 from app.prompt_refinement import router as prompt_refinement_router
 from app.resource_recommendations import router as resource_recommendations_router
+from app.resume_agent import router as resume_router
 from app.settings import get_settings
 
 
@@ -46,6 +48,8 @@ app = FastAPI(title="EduPloit API", lifespan=lifespan)
 app.include_router(profile_demo_router)
 app.include_router(algorithm_router)
 app.include_router(learning_chat_router)
+app.include_router(job_interview_router)
+app.include_router(resume_router)
 app.include_router(course_resources_router)
 app.include_router(course_practice_router)
 app.include_router(custom_agents_router)

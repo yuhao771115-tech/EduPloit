@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 import { agentPath, customAgentLimit, customAgentsApi, customAgentsPath, newAgentPath, useAgentResource } from "./customAgents";
 import type { Agent } from "./customAgents";
+import { jobInterviewPath, resumeAgentPath } from "./jobInterview";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 
 export const tutorPath = "/agents/course-tutor";
@@ -41,6 +42,27 @@ function AgentTile({ name, mark, description, path }: { name: string; mark: stri
   </>;
   return path ? <Link className="agent-tile" to={path}>{content}</Link>
     : <article className="agent-tile" aria-disabled="true">{content}</article>;
+}
+
+export function InterviewToolsPage() {
+  return (
+    <main className="workspace agent-workspace">
+      <WorkspaceHeader title="面试大师" description="选择求职练习智能体。" />
+      <section className="agent-section" aria-labelledby="interview-tools">
+        <h2 id="interview-tools">面试工具</h2>
+        <ul className="agent-grid">
+          <li className="agent-violet">
+            <AgentTile name="模拟面试智能体" mark="面" path={jobInterviewPath}
+              description="按意向岗位与数字人进行语音面试，结束后查看逐题反馈和改进建议。" />
+          </li>
+          <li className="agent-teal">
+            <AgentTile name="简历修改智能体" mark="简" path={resumeAgentPath}
+              description="填写经历生成 PDF 简历，或上传已有简历获取修改意见。" />
+          </li>
+        </ul>
+      </section>
+    </main>
+  );
 }
 
 export function AgentToolsPage({ onSessionExpired }: { onSessionExpired: () => void }) {

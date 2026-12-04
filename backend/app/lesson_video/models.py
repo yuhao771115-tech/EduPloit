@@ -7,7 +7,7 @@ from pydantic import Field, StringConstraints, model_validator
 from app.profile_demo.models import Shape
 
 
-Presenter = Literal["male", "female"]
+Presenter = Literal["male", "female", "dafeiyu"]
 Status = Literal["queued", "planning", "voicing", "rendering", "succeeded", "failed"]
 Line = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60, pattern=r"^[^\r\n]+$")]
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=30, pattern=r"^[^\r\n]+$")]

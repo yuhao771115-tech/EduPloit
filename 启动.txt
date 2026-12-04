@@ -1,0 +1,5 @@
+cd 'E:\桌面\EduPloit'
+docker compose up -d --wait db redis
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
+cd 'E:\桌面\EduPloit\frontend'
+& '..\.tools\node-v24.22.3-win-x64\node.exe' .\node_modules\vite\bin\vite.js

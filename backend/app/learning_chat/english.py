@@ -51,10 +51,10 @@ def text_material(name: str, kind: str, transcript: str) -> Material:
     return Material(name, kind, text=transcript[:MAX_TEXT], truncated=len(transcript) > MAX_TEXT)
 
 
-async def transcribe_audio(upload: AudioUpload) -> Material:
+async def recognize_speech(upload: AudioUpload, language: str) -> str:
     settings = get_settings()
     if not settings.dashscope_api_key or not settings.dashscope_api_key.get_secret_value().strip():
-        raise HTTPException(503, "请先配置模型 API Key，再使用英语语音转写。")
+        raise HTTPException(503, "请先配置模型 API Key，再使用语音转写。")
 
     data_url = f"data:{upload.mime};base64," + b64encode(upload.raw).decode("ascii")
     try:
@@ -63,25 +63,30 @@ async def transcribe_audio(upload: AudioUpload) -> Material:
             response = await client.chat.completions.create(
                 model=settings.dashscope_asr_model,
                 messages=[{"role": "user", "content": [{"type": "input_audio", "input_audio": {"data": data_url}}]}],
-                extra_body={"asr_options": {"language": "en", "enable_itn": False}},
+                extra_body={"asr_options": {"language": language, "enable_itn": False}},
             )
     except APITimeoutError as error:
         raise HTTPException(504, "语音转写超时，录音已保留，可以重试。") from error
     except APIStatusError as error:
-        logger.warning("English speech recognition returned HTTP %s", error.status_code)
+        logger.warning("Speech recognition returned HTTP %s", error.status_code)
         if error.status_code == 429:
             raise HTTPException(503, "语音转写服务繁忙，请稍后重试。") from error
         if error.status_code in {400, 413, 422}:
             raise HTTPException(422, "转写服务无法读取这段音频，请换一段较短或更清晰的录音。") from error
         raise HTTPException(502, "语音转写服务暂不可用，请稍后重试或检查模型配置。") from error
     except OpenAIError as error:
-        logger.warning("English speech recognition failed: %s", type(error).__name__)
+        logger.warning("Speech recognition failed: %s", type(error).__name__)
         raise HTTPException(502, "无法连接语音转写服务，请稍后重试。") from error
 
     transcript = response.choices[0].message.content if response.choices else None
-    if not isinstance(transcript, str) or not search(r"[A-Za-z]", transcript):
+    return transcript.strip() if isinstance(transcript, str) else ""
+
+
+async def transcribe_audio(upload: AudioUpload) -> Material:
+    transcript = await recognize_speech(upload, "en")
+    if not search(r"[A-Za-z]", transcript):
         raise HTTPException(422, "没有识别到清楚的英文语音，请靠近麦克风重录，或换一段音频。")
-    return text_material(upload.name, SPEECH_KIND, transcript.strip())
+    return text_material(upload.name, SPEECH_KIND, transcript)
 
 
 async def transcribe_handwriting(image: Material) -> Material:

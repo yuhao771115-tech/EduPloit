@@ -18,8 +18,10 @@ SignedInAccount = Annotated[Account, Depends(require_account)]
 @router.get("/presenters/{presenter}/{asset}")
 def presenter_asset(presenter: Presenter, asset: Literal["image", "sample"], account: SignedInAccount) -> FileResponse:
     voice = VOICES[presenter]
-    suffix, mime = (".png", "image/png") if asset == "image" else (".mp3", "audio/mpeg")
-    path = ASSETS / (voice.file + suffix)
+    if asset == "image":
+        path, mime = ASSETS / f"{voice.file}.png", "image/png"
+    else:
+        path, mime = ASSETS / f"{voice.file}.mp3", "audio/mpeg"
     if not path.is_file():
         raise HTTPException(404, "助教素材暂不可用。")
     return FileResponse(path, media_type=mime, headers={"Cache-Control": "private, max-age=3600"})

@@ -56,10 +56,11 @@ class LessonVideoTests(TestCase):
             self.assertEqual(session.post(root + "/register", json=credentials).status_code, 204)
             self.assertEqual(session.post(root + "/login", json=credentials).status_code, 204)
 
-        request = {"request_id": str(uuid4()), "prompt": "讲解广度优先搜索", "presenter": "female"}
+        request = {"request_id": str(uuid4()), "prompt": "讲解广度优先搜索", "presenter": "dafeiyu"}
         response = client.post(route + "/jobs", json=request)
         self.assertEqual(response.status_code, 202, response.text)
         original = response.json()
+        self.assertEqual(original["presenter"], "dafeiyu")
         self.assertNotIn("user_id", original)
         self.assertEqual(client.post(route + "/jobs", json=request).json()["id"], original["id"])
         self.assertEqual(client.post(route + "/jobs", json={**request, "presenter": "male"}).status_code, 409)
@@ -68,6 +69,8 @@ class LessonVideoTests(TestCase):
         self.assertEqual(client.get(endpoint + "/file").status_code, 404)
         self.assertEqual(stranger.get(route + "/jobs").json(), [])
         self.assertEqual(client.get(route + "/presenters/female/sample").headers["content-type"], "audio/mpeg")
+        self.assertEqual(client.get(route + "/presenters/dafeiyu/image").headers["content-type"], "image/png")
+        self.assertEqual(client.get(route + "/presenters/dafeiyu/sample").headers["content-type"], "audio/mpeg")
 
         claimed = store.claim()
         self.assertEqual(str(claimed.id), original["id"])
@@ -93,12 +96,26 @@ class LessonVideoTests(TestCase):
 
 
 class LessonVoiceTests(IsolatedAsyncioTestCase):
+    async def test_lesson_uses_mixed_language_and_keeps_original_captions(self) -> None:
+        plan = LessonPlan(title="SQL", scenes=bfs_scenes())
+        narration = ["在SQL里，WHERE用来筛选，注意some_WHERE。", "然后看筛选结果。"]
+        plan.scenes[0].narration = narration.copy()
+
+        with patch("app.lesson_video.voice.synthesize", return_value=b"pcm") as synth:
+            await voice_lesson(plan, "dafeiyu")
+
+        spoken = {call.args[1]: call.kwargs["language"] for call in synth.await_args_list}
+        self.assertEqual(spoken["在 S Q L 里，where 用来筛选，注意 some_WHERE。"], "Auto")
+        self.assertEqual(spoken["然后看筛选结果。"], "Chinese")
+        self.assertEqual(plan.scenes[0].narration, narration)
+
     async def test_a_transient_failure_retries_only_the_affected_line(self) -> None:
         plan = LessonPlan(title="BFS", scenes=bfs_scenes())
         failures = {plan.scenes[0].narration[0]: 1}
 
-        async def synthesize(_client, narration, voice):
+        async def synthesize(_client, narration, voice, *, language):
             self.assertEqual(voice.provider_id, "Cherry")
+            self.assertEqual(language, "Auto")
             if failures.get(narration, 0):
                 failures[narration] -= 1
                 raise ProviderFailure("Connection failed", transient=True)
