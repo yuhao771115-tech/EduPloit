@@ -17,9 +17,10 @@ const personalFields = [
 ] as const;
 const sections = [
   { key: "summary", label: "个人简介", placeholder: "用两三句话概括你的方向和优势" },
-  { key: "education", label: "教育经历", placeholder: "学校、专业、学历和在读时间" },
-  { key: "experience", label: "实习与工作经历", placeholder: "机构、岗位、起止时间、主要贡献和成果" },
-  { key: "projects", label: "项目经历", placeholder: "项目名称、角色、采取的行动和实际成果" },
+  { key: "education", label: "教育经历", placeholder: "学校｜专业及学历｜起止时间\n- 核心课程：填写与岗位相关的课程" },
+  { key: "experience", label: "实习与工作经历", placeholder: "机构｜岗位｜起止时间\n- 主要贡献：写明你负责的工作" },
+  { key: "projects", label: "项目经历", placeholder: "项目名称｜角色\n- 项目成果：填写可验证的结果" },
+  { key: "research", label: "科研经历", placeholder: "课题或论文名称｜角色\n- 负责工作：写明方法、贡献或成果" },
   { key: "skills", label: "专业技能", placeholder: "与岗位相关的技术、工具和语言能力" },
   { key: "awards", label: "证书与荣誉", placeholder: "证书或奖项、颁发单位和时间" },
 ] as const;
@@ -70,8 +71,8 @@ function saveGeneratedResume(username: string, draft: Draft) {
   const base = [draft.name?.trim(), draft.position?.trim(), date].filter(Boolean).join(" · ");
   let name = base;
   for (let suffix = 2; items.some((item) => item.name === name); suffix++) name = `${base} (${suffix})`;
-  const experience = [draft.projects?.trim().slice(0, 380), draft.experience?.trim().slice(0, 380),
-    draft.skills?.trim().slice(0, 115), draft.education?.trim().slice(0, 115)].filter(Boolean).join("\n");
+  const experience = [draft.projects?.trim().slice(0, 320), draft.experience?.trim().slice(0, 320),
+    draft.research?.trim().slice(0, 160), draft.skills?.trim().slice(0, 95), draft.education?.trim().slice(0, 95)].filter(Boolean).join("\n");
   writeResumes(key, [{ id: crypto.randomUUID(), name, text, truncated: false,
     target: { ...emptyTarget, position: draft.position?.trim() ?? "", experience } }, ...items]);
   return name;
@@ -220,6 +221,7 @@ export function ResumeWorkspace({ username, onSessionExpired }: { username: stri
       </fieldset>
       <fieldset className="resume-fields" disabled={busy}>
         <legend>简历正文</legend>
+        <p className="resume-format-hint">新版模板将「项目名称｜角色」分列排版，行首输入「- 」可添加要点。</p>
         <div className="resume-field-grid">
           {sections.map(({ key, label, placeholder }) => <label key={key}>
             {label}
@@ -289,7 +291,10 @@ export function ResumeWorkspace({ username, onSessionExpired }: { username: stri
         </fieldset>
         {modalOpen && template && <figure className="resume-preview">
           <figcaption>{template.name} · 示例简历
-            {template.source_url && <a href={template.source_url} target="_blank" rel="noreferrer">模板来源</a>}
+            <span className="resume-preview-links">
+              <a href={`/api/profile-demo${api}/templates/${template.id}/preview`} target="_blank" rel="noreferrer">查看大图</a>
+              {template.source_url && <a href={template.source_url} target="_blank" rel="noreferrer">模板来源</a>}
+            </span>
           </figcaption>
           {previewFailed ? <p role="status">预览暂不可用，仍可生成 PDF。</p>
             : <img key={template.id} src={`/api/profile-demo${api}/templates/${template.id}/preview`}

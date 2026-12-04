@@ -4,6 +4,7 @@ import type { SpeechMeasure } from "./jobInterviewMedia";
 export const interviewToolsPath = "/interviews";
 export const jobInterviewPath = `${interviewToolsPath}/mock`;
 export const resumeAgentPath = `${interviewToolsPath}/resume`;
+export const interviewPracticePath = `${interviewToolsPath}/practice`;
 export const legacyJobInterviewPath = "/interview";
 export const jobInterviewApi = "/job-interview";
 export const maxInterviewRounds = 5;
@@ -24,12 +25,16 @@ export const emptyTarget: JobTarget = {
 export type Career = Pick<JobTarget, "position" | "major" | "level" | "focus"> & { reason: string };
 export type ImportedResume = { name: string; text: string; target: JobTarget; truncated: boolean };
 export type SavedResume = ImportedResume & { id: string };
-export type InterviewTurn = { question: string; answer: string; measure: SpeechMeasure; observation: string };
+export type InterviewFeeling = "比较放松" | "有一点紧张" | "比较紧张" | "非常紧张";
+export type VideoObservation = { second: number; description: string };
+export type InterviewTurn = { question: string; answer: string; measure: SpeechMeasure; video: VideoObservation[] };
 export type InterviewReport = {
   technical_score: number;
   technical_analysis: string;
   communication_analysis: string;
-  answers: { question_number: number; feedback: string }[];
+  presentation_analysis?: string | null;
+  composure_analysis?: string | null;
+  answers: { question_number: number; feedback: string; presentation_feedback?: string | null; improved_answer?: string | null }[];
   practice: string[];
 };
 
@@ -38,8 +43,7 @@ export function jobRequest<T>(path: string, body: object, signal?: AbortSignal) 
 }
 
 const voiceRetryStatuses = new Set([408, 500, 502, 503, 504]);
-const voiceError = "面试官语音暂不可用。可以重播题目，或读题后作答。";
-
+const voiceError = "面试官语音暂不可用，请重播题目。";
 async function fetchInterviewVoice(question: string, signal: AbortSignal): Promise<Blob> {
   const response = await fetch(`/api/profile-demo${jobInterviewApi}/voice`, {
     method: "POST",

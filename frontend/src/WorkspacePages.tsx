@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import { agentPath, customAgentLimit, customAgentsApi, customAgentsPath, newAgentPath, useAgentResource } from "./customAgents";
 import type { Agent } from "./customAgents";
-import { jobInterviewPath, resumeAgentPath } from "./jobInterview";
+import { interviewPracticePath, jobInterviewPath, resumeAgentPath } from "./jobInterview";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 
 export const tutorPath = "/agents/course-tutor";
@@ -53,11 +53,15 @@ export function InterviewToolsPage() {
         <ul className="agent-grid">
           <li className="agent-violet">
             <AgentTile name="模拟面试智能体" mark="面" path={jobInterviewPath}
-              description="按意向岗位与数字人进行语音面试，结束后查看逐题反馈和改进建议。" />
+              description="开启摄像头和麦克风，与数字人练习面试，结束后查看表现分析和改进建议。" />
           </li>
           <li className="agent-teal">
             <AgentTile name="简历修改智能体" mark="简" path={resumeAgentPath}
               description="填写经历生成 PDF 简历，或上传已有简历获取修改意见。" />
+          </li>
+          <li className="agent-indigo">
+            <AgentTile name="面试题目练习智能体" mark="题" path={interviewPracticePath}
+              description="根据目标岗位或简历出题，练习有出处的企业面经题和模拟题。" />
           </li>
         </ul>
       </section>

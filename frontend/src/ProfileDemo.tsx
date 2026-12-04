@@ -19,13 +19,14 @@ import { planPath } from "./planChecklist";
 import { PresentationAgent } from "./PresentationAgent";
 import { recommendationPath, ResourceRecommendationsPage } from "./ResourceRecommendationsPage";
 import { WorkspaceHeader } from "./WorkspaceHeader";
-import { interviewToolsPath, jobInterviewPath, legacyJobInterviewPath, resumeAgentPath } from "./jobInterview";
+import { interviewPracticePath, interviewToolsPath, jobInterviewPath, legacyJobInterviewPath, resumeAgentPath } from "./jobInterview";
 import "./planChecklist.css";
 
 const DiagramWorkspace = lazy(() => import("./DiagramWorkspace").then((module) => ({ default: module.DiagramWorkspace })));
 const KnowledgeGraphWorkspace = lazy(() => import("./KnowledgeGraphWorkspace").then((module) => ({ default: module.KnowledgeGraphWorkspace })));
 const JobInterviewWorkspace = lazy(() => import("./JobInterviewWorkspace").then((module) => ({ default: module.JobInterviewWorkspace })));
 const ResumeWorkspace = lazy(() => import("./ResumeWorkspace").then((module) => ({ default: module.ResumeWorkspace })));
+const InterviewPracticeWorkspace = lazy(() => import("./InterviewPracticeWorkspace").then((module) => ({ default: module.InterviewPracticeWorkspace })));
 
 const sections = [
   { path: "/profile", label: "个人信息", mark: "◉" },
@@ -175,7 +176,7 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
   const isOnboarding = pathname === "/onboarding";
   const isCustomAgent = pathname === customAgentsPath || pathname.startsWith(`${customAgentsPath}/`);
   const inJobInterview = pathname === jobInterviewPath || pathname === legacyJobInterviewPath;
-  const inInterviewTools = inJobInterview || pathname === interviewToolsPath || pathname === resumeAgentPath;
+  const inInterviewTools = inJobInterview || [interviewToolsPath, resumeAgentPath, interviewPracticePath].includes(pathname);
   if (!profile && !isOnboarding && pathname !== coursePracticePath && !inInterviewTools) {
     return <Navigate replace to="/onboarding" />;
   }
@@ -212,6 +213,9 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
       {pathname === "/learning" && <ChatWorkspace key="study" mode="study" onSessionExpired={onSessionExpired} />}
       {pathname === recommendationPath && <ResourceRecommendationsPage onSessionExpired={onSessionExpired} />}
       {pathname === interviewToolsPath && <InterviewToolsPage />}
+      {pathname === interviewPracticePath && <Suspense fallback={<p className="workspace profile-muted" role="status">正在加载面试题目练习…</p>}>
+        <InterviewPracticeWorkspace username={account.username} onSessionExpired={onSessionExpired} />
+      </Suspense>}
       {inJobInterview && <Suspense fallback={<p className="workspace profile-muted" role="status">正在加载模拟面试智能体…</p>}>
         <JobInterviewWorkspace username={account.username} major={profile?.academic_background?.major} onSessionExpired={onSessionExpired} />
       </Suspense>}

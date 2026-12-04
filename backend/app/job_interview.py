@@ -7,7 +7,7 @@ from uuid import UUID
 import wave
 
 import httpx
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import Field, StringConstraints, ValidationError
 from sqlalchemy import text
@@ -80,12 +80,16 @@ class InterviewRequest(Shape):
 class AnswerFeedback(Shape):
     question_number: int = Field(ge=1, le=MAX_ROUNDS)
     feedback: Note
+    presentation_feedback: Note | None = None
+    improved_answer: Note | None = None
 
 
 class InterviewReport(Shape):
     technical_score: int = Field(ge=0, le=100)
     technical_analysis: Note
     communication_analysis: Note
+    presentation_analysis: Note | None = None
+    composure_analysis: Note | None = None
     answers: list[AnswerFeedback] = Field(min_length=1, max_length=MAX_ROUNDS)
     practice: list[Note] = Field(min_length=1, max_length=4)
 
@@ -97,7 +101,47 @@ class CameraFrame(Shape):
     visible_action: Literal["微笑可见", "嘴唇张开", "没有明显动作", "看不清"]
 
 
-def require_position(payload: InterviewRequest) -> None:
+FrameSecond = Annotated[float, Field(ge=0, le=60)]
+InterviewFeeling = Literal["比较放松", "有一点紧张", "比较紧张", "非常紧张"]
+
+
+class TimedObservation(Shape):
+    second: FrameSecond
+    description: Note
+
+
+class ObservedFrame(CameraFrame):
+    number: int = Field(ge=1, le=3)
+    expression: Literal["眉头收紧", "眼睑闭合", "唇部抿紧", "眉毛抬起", "看不清", "无明显表情特征"] = "看不清"
+    gaze: Literal["视线朝向镜头", "视线偏向一侧", "视线朝下", "看不清"] = "看不清"
+
+
+class CameraSequence(Shape):
+    frames: list[ObservedFrame] = Field(min_length=1, max_length=3)
+
+
+class AnswerSpeech(Shape):
+    seconds: float = Field(gt=0, le=90)
+    speech_seconds: float = Field(ge=0, le=65)
+    pauses: int = Field(ge=0, le=100)
+    onset_seconds: FrameSecond | None = None
+    volume_variation: float | None = Field(default=None, ge=0, le=80)
+    pitch_variation: float | None = Field(default=None, ge=0, le=48)
+    characters_per_minute: int | None = Field(default=None, ge=0, le=2000)
+
+
+class ReviewedReply(Reply):
+    speech: AnswerSpeech | None = None
+    video: list[TimedObservation] = Field(default_factory=list, max_length=3)
+
+
+class ReportRequest(Shape):
+    target: JobTarget
+    replies: list[ReviewedReply] = Field(default_factory=list, max_length=MAX_ROUNDS)
+    feeling: InterviewFeeling | None = None
+
+
+def require_position(payload: InterviewRequest | ReportRequest) -> None:
     if not payload.target.position:
         raise HTTPException(422, "请先填写意向岗位。")
 
@@ -177,6 +221,7 @@ async def ask(payload: InterviewRequest, account: SignedIn) -> Question:
         raise HTTPException(422, "本轮面试已达到题数上限，请生成报告。")
     return await request_json(
         "你是模拟面试官，用自然、专业的中文口语提问。只提出一个可直接回答的问题，适合语音朗读。"
+        "用简短的句子和自然停顿。后续可以先用一句很短的回应承接上一轮，再提出一个追问。"
         "第一题简短问候并围绕岗位或项目开场。后续结合上一轮答案追问具体取舍、结果或专业知识，"
         "在累计五题内兼顾岗位技能与情景题，避免重复。不提供答案，不宣称代表真实企业。"
         "禁止询问与岗位无关的私生活或健康信息。" + INPUT_GUIDANCE,
@@ -242,25 +287,81 @@ async def observe(account: SignedIn, frame: UploadFile = File(...)) -> dict[str,
         observation = CameraFrame.model_validate_json(description.strip().removeprefix("```json").removesuffix("```"))
     except ValidationError as error:
         raise HTTPException(502, "本轮未能得到可靠的画面观察。") from error
+    return {"description": describe_frame(observation) or "此帧无法看清构图与面部动作。"}
+
+
+def describe_frame(observation: CameraFrame) -> str:
     parts = []
     if observation.framing != "看不清":
         parts.append(f"人物{observation.framing}")
     parts.extend(label for label in (observation.light, observation.head, observation.visible_action) if label != "看不清")
-    return {"description": ("画面中" + "，".join(parts) + "。") if parts else "此帧无法看清构图与面部动作。"}
+    if isinstance(observation, ObservedFrame):
+        parts.extend(label for label in (observation.expression, observation.gaze) if label not in {"看不清", "无明显表情特征"})
+    return ("画面中" + "，".join(parts) + "。") if parts else ""
+
+
+@router.post("/observations", response_model=list[TimedObservation])
+async def observe_answer(
+    account: SignedIn, frames: Annotated[list[UploadFile], File()], times: Annotated[list[FrameSecond], Form()],
+) -> list[TimedObservation]:
+    content = []
+    try:
+        if not 1 <= len(frames) <= 3 or len(frames) != len(times) or times != sorted(times):
+            raise HTTPException(422, "每题最多提交三张按时间排序的画面。")
+        for number, (second, frame) in enumerate(zip(times, frames), start=1):
+            raw = await frame.read(256 * 1024 + 1)
+            if not raw or len(raw) > 256 * 1024:
+                raise HTTPException(422, "摄像头截图为空或过大。")
+            image = (await run_in_threadpool(parse_material, "frame.jpg", raw)).images[0]
+            content.extend([
+                {"type": "text", "text": f"第 {number} 张，作答第 {second:.1f} 秒"},
+                {"type": "image_url", "image_url": {"url": image.data_url}},
+            ])
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    finally:
+        for frame in frames:
+            await frame.close()
+
+    result = await complete_chat([
+        {"role": "system", "content":
+         "观察模拟面试同一轮按时间排序的摄像头截图。每张图只记录可见的构图、光线、头部朝向与表情动作。"
+         "无法辨认用看不清。不要从动作推断内心情绪、健康、人格或能力，不读取图中的文字或个人信息。"
+         "每张图必须返回一条记录，number 对应图片序号。只返回符合以下结构的 JSON。"
+         + dumps(CameraSequence.model_json_schema(), ensure_ascii=False)},
+        {"role": "user", "content": content},
+    ], use_vision=True, max_tokens=450)
+    try:
+        observations = CameraSequence.model_validate_json(result.strip().removeprefix("```json").removesuffix("```"))
+    except ValidationError as error:
+        raise HTTPException(502, "本轮未能得到可靠的画面观察。") from error
+    ordered = sorted(observations.frames, key=lambda frame: frame.number)
+    if [frame.number for frame in ordered] != list(range(1, len(times) + 1)):
+        raise HTTPException(502, "本轮画面观察未能和截图对应。")
+    return [TimedObservation(second=second, description=description)
+            for second, frame in zip(times, ordered) if (description := describe_frame(frame))]
 
 
 @router.post("/report", response_model=InterviewReport)
-async def report(payload: InterviewRequest, account: SignedIn) -> InterviewReport:
+async def report(payload: ReportRequest, account: SignedIn) -> InterviewReport:
     require_position(payload)
     if not payload.replies:
         raise HTTPException(422, "至少回答一道题后才能生成报告。")
     result = await request_json(
         "基于模拟面试的问答生成中文练习报告。技术分 0 至 100，仅根据已回答问题的正确性、具体性和岗位相关性评分。"
-        "指出能从作答核对的亮点、遗漏与改进。communication_analysis 仅评估转写中的结构、清晰度和证据。"
-        "不推断语调、表情、心理状态、健康、真实录用机会或未考查能力。"
-        "answers 为每一道已回答问题提供一条反馈，question_number 从 1 开始且不重复。"
-        "practice 提供下一次可完成的练习，给出具体产出。" + INPUT_GUIDANCE,
-        payload.model_dump(exclude_defaults=True), InterviewReport, 1750, timeout_seconds=30, stream=True,
+        "technical_analysis 写清已掌握的知识、具体概念遗漏和优先复习内容。communication_analysis 分析转写中的结构、清晰度和证据。"
+        "presentation_analysis 根据 speech 中的语速、停顿、音量和音高起伏及 video 中的画面描述，总结外在表达，"
+        "引用具体题号、数据或截图时间作为依据。说清语气给听者的可能感受，并写出一项可练习的调整。"
+        "对照开口时间理解截图，不把开口前闭嘴或正常思考停顿当作失误。不采用固定的快慢或紧张阈值，"
+        "单题只能描述测量结果，有多题才比较用户自己的变化。"
+        "composure_analysis 区分 feeling 自评和可观察的表现。若有自评，引用感受并给出一项调整节奏的练习；"
+        "若无自评，只讨论哪些表现可能给人从容或迟疑的印象。表情和声音只用于描述印象，不用于判定真实情绪。"
+        "画面或语音证据缺失时仅使用已有信息，不编造表情、语气或动作，不推断健康、人格、录用机会或未考查能力。"
+        "answers 为每道已回答问题提供一条反馈，question_number 从 1 开始且不重复。feedback 含亮点和不足。"
+        "presentation_feedback 用该题实际证据提出可执行建议，缺失时可省略。improved_answer 给一段可照着练习的更好表达，"
+        "纠正技术错误，不杜撰个人经历、指标或成果，缺失细节可用占位语。practice 给出下一次练习和具体可验收的产出。"
+        + INPUT_GUIDANCE,
+        payload.model_dump(exclude_defaults=True), InterviewReport, 3500, timeout_seconds=48, stream=True,
     )
     if sorted(item.question_number for item in result.answers) != list(range(1, len(payload.replies) + 1)):
         raise HTTPException(502, "报告的逐题反馈未能和作答对应，请重试。")

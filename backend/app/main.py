@@ -16,6 +16,7 @@ from app.course_resource_worker import poll_course_resources
 from app.custom_agents import router as custom_agents_router
 from app.database import get_engine
 from app.job_interview import router as job_interview_router
+from app.interview_practice import router as interview_practice_router
 from app.diagram_agent import router as diagram_router
 from app.knowledge_graph import router as knowledge_graph_router
 from app.learning_chat.router import router as learning_chat_router
@@ -49,6 +50,7 @@ app.include_router(profile_demo_router)
 app.include_router(algorithm_router)
 app.include_router(learning_chat_router)
 app.include_router(job_interview_router)
+app.include_router(interview_practice_router)
 app.include_router(resume_router)
 app.include_router(course_resources_router)
 app.include_router(course_practice_router)

@@ -33,6 +33,7 @@ class ResumeDraft(Shape):
     education: Section = ""
     experience: Section = ""
     projects: Section = ""
+    research: Section = ""
     skills: Section = ""
     awards: Section = ""
 
@@ -82,13 +83,32 @@ def template_design(template_id: str) -> ResumeDesign:
 
 @lru_cache(maxsize=16)
 def sample_preview(design: ResumeDesign) -> bytes:
-    pdf = render_resume(design, "林晓晴", "后端开发实习生", ["138 0000 0000", "demo@example.com", "杭州"], [
-        ("个人简介", "计算机专业本科生，参与开发校园服务工具，熟悉 Python 与 SQL。"),
-        ("教育经历", "示例大学 · 计算机科学与技术 · 本科\n2023.09 - 2027.06"),
-        ("实习与工作经历", "应用开发实习 · 整理接口问题，补充测试用例并跟踪修复。"),
-        ("项目经历", "校园图书查询工具\n负责查询接口与分页功能，编写集成测试验证筛选结果。"),
-        ("专业技能", "Python、FastAPI、SQL、Git"),
-    ])
+    structured = design.decoration in {"scholar", "banner", "portfolio"}
+    if structured:
+        sections = [
+            ("教育经历", "示例大学｜计算机科学与技术（本科）｜2023.09 至今\n"
+             "- 核心课程：数据结构、计算机网络、数据库系统"),
+            ("实习与工作经历", "示例软件工作室｜后端开发实习生｜2025.07 - 2025.09\n"
+             "- 主要贡献：梳理接口错误场景，补充回归测试并跟踪修复。"),
+            ("项目经历", "校园图书检索与借阅平台｜后端负责人\n"
+             "- 项目介绍：面向校内读者提供图书检索、库存查询与预约服务。\n"
+             "- 主要贡献：设计检索接口、分页策略和借阅状态校验流程。\n"
+             "- 验证结果：补充筛选、重复预约和库存不足的集成测试。\n"
+             "实验课程进度看板｜项目成员\n"
+             "- 主要贡献：汇总实验提交状态，编写查询接口与数据导出功能。"),
+            ("科研经历", "校园能耗监测与异常识别｜课题助理\n"
+             "- 负责工作：整理时序观测数据，复核缺失记录与异常样本。"),
+            ("专业技能", "Python、FastAPI、PostgreSQL、SQL、Git"),
+            ("证书与荣誉", "- 示例大学程序设计竞赛二等奖\n- 示例大学优秀课程项目奖"),
+        ]
+    else:
+        sections = [
+            ("个人简介", "计算机专业本科生，参与开发校园服务工具，熟悉 Python 与 SQL。"),
+            ("教育经历", "示例大学 · 计算机科学与技术 · 本科\n2023.09 - 2027.06"),
+            ("项目经历", "校园图书查询工具\n负责查询接口与分页功能，编写集成测试验证筛选结果。"),
+            ("专业技能", "Python、FastAPI、SQL、Git"),
+        ]
+    pdf = render_resume(design, "林晓晴", "后端开发实习生", ["138 0000 0000", "demo@example.com", "杭州"], sections)
     output = BytesIO()
     with PDF_LOCK, pdfium.PdfDocument(pdf) as document:
         page = document[0]
@@ -112,7 +132,7 @@ def preview_template(template_id: TemplateId, account: SignedIn) -> Response:
 def export_pdf(draft: ResumeDraft, account: SignedIn) -> Response:
     sections = [
         ("个人简介", draft.summary), ("教育经历", draft.education), ("实习与工作经历", draft.experience),
-        ("项目经历", draft.projects), ("专业技能", draft.skills), ("证书与荣誉", draft.awards),
+        ("项目经历", draft.projects), ("科研经历", draft.research), ("专业技能", draft.skills), ("证书与荣誉", draft.awards),
     ]
     if not any(content for _, content in sections):
         raise HTTPException(422, "请至少填写一项简历正文。")

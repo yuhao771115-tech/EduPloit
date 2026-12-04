@@ -9,6 +9,7 @@
 .resume-field-grid input, .resume-field-grid textarea { box-sizing: border-box; width: 100%; min-width: 0; }
 .resume-field-grid textarea { resize: vertical; }
 .resume-field-grid small, .resume-template small { color: var(--muted); }
+.resume-format-hint { margin: 0 0 10px; font-size: 13px; color: var(--muted); }
 .resume-action { justify-self: start; }
 .resume-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .resume-dialog {
@@ -32,6 +33,7 @@
 .resume-template input { margin: 0; accent-color: #0e6c63; }
 .resume-preview { min-width: 0; margin: 0; padding: 12px; background: #eef2f6; border-radius: 10px; }
 .resume-preview figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; margin-bottom: 9px; font-size: 13px; }
+.resume-preview-links { display: flex; gap: 12px; }
 .resume-preview img { display: block; margin-inline: auto; max-width: 100%; max-height: 58dvh; object-fit: contain; box-shadow: 0 3px 14px #273a542a; }
 .resume-review { gap: 10px; overflow-wrap: anywhere; }
 .resume-review :is(h2, h3, h4, p, ul, ol) { margin: 0; }

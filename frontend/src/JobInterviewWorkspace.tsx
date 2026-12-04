@@ -92,7 +92,7 @@ export function JobInterviewWorkspace({ username, major, onSessionExpired }: {
 
   return (
     <main className="workspace interview-workspace">
-      <WorkspaceHeader title="模拟面试智能体" description={inSession ? target.position : "确定意向岗位，用语音和数字人面试官练习真实的问答。"}
+      <WorkspaceHeader title="模拟面试智能体" description={inSession ? target.position : "按意向岗位与数字人进行视频面试，结束后查看逐题反馈。"}
         tone="study" actions={inSession
           ? <button className="secondary" type="button" onClick={() => setInSession(false)}>返回面试准备</button>
           : <Link to={interviewToolsPath} className="secondary workspace-hero-link">返回面试大师</Link>} />

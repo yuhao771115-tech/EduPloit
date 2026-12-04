@@ -1,4 +1,5 @@
 from io import BytesIO
+from json import dumps
 from unittest import TestCase
 from unittest.mock import patch
 from uuid import uuid4
@@ -80,3 +81,38 @@ class JobInterviewTests(TestCase):
                 "replies": [{"question": "什么是事务？", "answer": "一组原子操作。"}],
             })
         self.assertEqual(response.status_code, 502, response.text)
+
+    def test_camera_sequence_preserves_frame_timestamps(self) -> None:
+        self.sign_in()
+        output = BytesIO()
+        Image.new("RGB", (16, 16)).save(output, "JPEG")
+        frame = dict(framing="居中", light="面部光线清楚", head="朝向镜头", visible_action="没有明显动作")
+        model = {"frames": [{**frame, "number": 2, "expression": "眉毛抬起"}, {**frame, "number": 1}]}
+        with patch("app.job_interview.complete_chat", return_value=dumps(model)):
+            response = self.client.post(self.base + "/observations", data={"times": ["0.4", "2.1"]}, files=[
+                ("frames", ("one.jpg", output.getvalue(), "image/jpeg")),
+                ("frames", ("two.jpg", output.getvalue(), "image/jpeg")),
+            ])
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([item["second"] for item in response.json()], [0.4, 2.1])
+        self.assertIn("眉毛抬起", response.json()[1]["description"])
+
+    def test_report_passes_measured_video_audio_and_self_report(self) -> None:
+        self.sign_in()
+        assessment = InterviewReport(
+            technical_score=80, technical_analysis="能讲清回滚。", communication_analysis="回答有因果结构。",
+            answers=[AnswerFeedback(question_number=1, feedback="可以补充隔离性。", improved_answer="先说原子性，再举回滚例子。")],
+            practice=["补充隔离性举例。"],
+        )
+        reply = {
+            "question": "你如何理解数据库事务？", "answer": "执行失败时回滚所有变更。",
+            "speech": {"seconds": 8, "speech_seconds": 5, "pauses": 2, "pitch_variation": 3.5},
+            "video": [{"second": 3.2, "description": "画面中人物居中，略微偏转。"}],
+        }
+        with patch("app.job_interview.request_json", return_value=assessment) as request:
+            response = self.client.post(self.base + "/report", json={
+                "target": {"position": "后端开发"}, "replies": [reply], "feeling": "有一点紧张",
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(request.await_args.args[1]["replies"], [reply])
+        self.assertEqual(request.await_args.args[1]["feeling"], "有一点紧张")
