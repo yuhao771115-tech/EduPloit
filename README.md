@@ -4,7 +4,7 @@
 
 ## 下载与启动
 
-首次使用请按系统说明安装 Python 3.12、Node.js 24 LTS 和 Docker，配置本机 `.env`，启动数据服务和前后端。 [系统使用说明](docs/启动程序.md)
+首次使用请按 [Windows 零基础启动指南](docs/启动程序.md) 安装 Docker Desktop、创建并连接数据库、配置阿里云百炼 API Key，然后安装 Python 3.12 和 Node.js 24 LTS，启动前后端。
 
 ## 功能入口
 

@@ -1,5 +1,4 @@
 import asyncio
-from dataclasses import replace
 from io import BytesIO
 from json import dumps
 import re
@@ -32,7 +31,7 @@ Short = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
 Note = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=420)]
 QuestionText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=280)]
 MAX_ROUNDS = 5
-INTERVIEWER_VOICE = replace(VOICES["female"], name="卡捷琳娜", provider_id="Katerina")
+INTERVIEWER_VOICE = VOICES["female"]
 INTERVIEW_VOICE_CLAUSE = re.compile(r"[，、；;]|(?<!\d),|,(?!\d)")
 INTERVIEW_VOICE_PAUSE_MS = {"、": 220, "，": 260, ",": 260, "；": 320, ";": 320}
 INTERVIEW_VOICE_LONG_TEXT = 32

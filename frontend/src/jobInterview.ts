@@ -1,11 +1,10 @@
 import { DemoApiError, demoRequest } from "./demoApi";
 import type { SpeechMeasure } from "./jobInterviewMedia";
 
-export const interviewToolsPath = "/interviews";
-export const jobInterviewPath = `${interviewToolsPath}/mock`;
-export const resumeAgentPath = `${interviewToolsPath}/resume`;
-export const interviewPracticePath = `${interviewToolsPath}/practice`;
-export const legacyJobInterviewPath = "/interview";
+export const careerToolsPath = "/agents#agents-career";
+export const jobInterviewPath = "/agents/mock-interview";
+export const resumeAgentPath = "/agents/resume";
+export const interviewPracticePath = "/agents/interview-practice";
 export const jobInterviewApi = "/job-interview";
 export const maxInterviewRounds = 5;
 
@@ -50,7 +49,7 @@ export function jobRequest<T>(path: string, body: object, signal?: AbortSignal) 
 }
 
 const voiceRetryStatuses = new Set([408, 500, 502, 503, 504]);
-const voiceError = "面试官语音暂不可用，请重播题目。";
+const voiceError = "题目语音暂不可用，请重播题目。";
 async function fetchInterviewVoice(question: string, signal: AbortSignal): Promise<Blob> {
   const response = await fetch(`/api/profile-demo${jobInterviewApi}/voice`, {
     method: "POST",

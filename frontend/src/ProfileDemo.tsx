@@ -5,7 +5,7 @@ import { assistantName, DemoApiError, demoRequest } from "./demoApi";
 import type { DemoAccount, Interview, Question } from "./demoApi";
 import { ProfilePage } from "./ProfilePage";
 import type { AcademicBackground, FeedbackPreference, InterviewAnswers } from "./ProfilePage";
-import { AgentToolsPage, InterviewToolsPage, algorithmPath, coursePracticePath, diagramPath, englishPath, imagePath, knowledgeGraphPath, lessonVideoPath, presentationPath, tutorPath, videoPath } from "./WorkspacePages";
+import { AgentToolsPage, algorithmPath, coursePracticePath, diagramPath, englishPath, imagePath, knowledgeGraphPath, lessonVideoPath, presentationPath, tutorPath, videoPath } from "./WorkspacePages";
 import { AlgorithmWorkspace } from "./AlgorithmWorkspace";
 import { CoursePracticeWorkspace } from "./CoursePracticeWorkspace";
 import { ChatWorkspace } from "./ChatWorkspace";
@@ -19,7 +19,7 @@ import { planPath } from "./planChecklist";
 import { PresentationAgent } from "./PresentationAgent";
 import { recommendationPath, ResourceRecommendationsPage } from "./ResourceRecommendationsPage";
 import { WorkspaceHeader } from "./WorkspaceHeader";
-import { interviewPracticePath, interviewToolsPath, jobInterviewPath, legacyJobInterviewPath, resumeAgentPath } from "./jobInterview";
+import { careerToolsPath, interviewPracticePath, jobInterviewPath, resumeAgentPath } from "./jobInterview";
 import "./planChecklist.css";
 
 const DiagramWorkspace = lazy(() => import("./DiagramWorkspace").then((module) => ({ default: module.DiagramWorkspace })));
@@ -33,9 +33,16 @@ const sections = [
   { path: "/learning", label: "多模态资源学习", mark: "▤" },
   { path: recommendationPath, label: "个性化资源推送", mark: "✦" },
   { path: planPath, label: "计划清单", mark: "▦" },
-  { path: interviewToolsPath, label: "面试大师", mark: "◈" },
   { path: "/agents", label: "智能体工具", mark: "◇" },
 ];
+
+const legacyInterviewRoutes = new Map([
+  ["/interviews", careerToolsPath],
+  ["/interview", jobInterviewPath],
+  ["/interviews/mock", jobInterviewPath],
+  ["/interviews/resume", resumeAgentPath],
+  ["/interviews/practice", interviewPracticePath],
+]);
 
 function AssistantTurn({ question }: { question: Question }) {
   return (
@@ -175,9 +182,11 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
 
   const isOnboarding = pathname === "/onboarding";
   const isCustomAgent = pathname === customAgentsPath || pathname.startsWith(`${customAgentsPath}/`);
-  const inJobInterview = pathname === jobInterviewPath || pathname === legacyJobInterviewPath;
-  const inInterviewTools = inJobInterview || [interviewToolsPath, resumeAgentPath, interviewPracticePath].includes(pathname);
-  if (!profile && !isOnboarding && pathname !== coursePracticePath && !inInterviewTools) {
+  const interviewRedirect = legacyInterviewRoutes.get(pathname);
+  if (interviewRedirect) return <Navigate replace to={interviewRedirect} />;
+
+  const inInterviewTools = [jobInterviewPath, resumeAgentPath, interviewPracticePath].includes(pathname);
+  if (!profile && !isOnboarding && pathname !== coursePracticePath && pathname !== "/agents" && !inInterviewTools) {
     return <Navigate replace to="/onboarding" />;
   }
   if (profile && !isOnboarding && !isCustomAgent && !inInterviewTools && ![tutorPath, englishPath, algorithmPath, coursePracticePath, presentationPath, imagePath, diagramPath, videoPath, lessonVideoPath, knowledgeGraphPath].includes(pathname)
@@ -193,9 +202,8 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
           {profile && <PlanNotifications revision={planRevision} onSessionExpired={onSessionExpired} />}
         </div>
         <nav className="workspace-nav" aria-label="主导航">
-          {sections.map(({ path, label, mark }) => profile || path === interviewToolsPath ? (
-            <NavLink key={path} to={path} className={`workspace-link${(isOnboarding && path === "/profile") ||
-              (pathname === legacyJobInterviewPath && path === interviewToolsPath) ? " active" : ""}`}>
+          {sections.map(({ path, label, mark }) => profile || path === "/agents" ? (
+            <NavLink key={path} to={path} className={`workspace-link${isOnboarding && path === "/profile" ? " active" : ""}`}>
               <span aria-hidden="true">{mark}</span>{label}
             </NavLink>
           ) : (
@@ -212,11 +220,10 @@ export function ProfileDemo({ account, onSignOut, onSessionExpired }: {
       {error && !isOnboarding && !showingProfile && <p className="workspace-error error" role="alert">{error}</p>}
       {pathname === "/learning" && <ChatWorkspace key="study" mode="study" onSessionExpired={onSessionExpired} />}
       {pathname === recommendationPath && <ResourceRecommendationsPage onSessionExpired={onSessionExpired} />}
-      {pathname === interviewToolsPath && <InterviewToolsPage />}
       {pathname === interviewPracticePath && <Suspense fallback={<p className="workspace profile-muted" role="status">正在加载面试题目练习…</p>}>
         <InterviewPracticeWorkspace username={account.username} onSessionExpired={onSessionExpired} />
       </Suspense>}
-      {inJobInterview && <Suspense fallback={<p className="workspace profile-muted" role="status">正在加载模拟面试智能体…</p>}>
+      {pathname === jobInterviewPath && <Suspense fallback={<p className="workspace profile-muted" role="status">正在加载模拟面试智能体…</p>}>
         <JobInterviewWorkspace username={account.username} major={profile?.academic_background?.major} onSessionExpired={onSessionExpired} />
       </Suspense>}
       {pathname === resumeAgentPath && <Suspense fallback={<p className="workspace profile-muted" role="status">正在加载简历修改智能体…</p>}>

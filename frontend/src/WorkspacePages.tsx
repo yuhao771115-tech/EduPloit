@@ -22,6 +22,9 @@ const agents = [
   { name: "算法练习智能体", mark: "{ }", color: "blue", group: "study", path: algorithmPath, description: "评估基础，按计划练题，提交代码并查看判题结果。" },
   { name: "知识点讲解视频智能体", mark: "讲", color: "teal", group: "study", path: lessonVideoPath, description: "选一位卡通助教，把代码和算法步骤讲成微课。" },
   { name: "知识图谱智能体", mark: "谱", color: "teal", group: "study", path: knowledgeGraphPath, description: "按学习目标梳理知识点、先修关系和易混概念。" },
+  { name: "模拟面试智能体", mark: "面", color: "violet", group: "career", path: jobInterviewPath, description: "听取针对岗位的问题并录音作答，结束后查看表现分析和改进建议。" },
+  { name: "简历修改智能体", mark: "简", color: "teal", group: "career", path: resumeAgentPath, description: "选择模板填写简历，管理已保存的版本，或上传简历获取修改意见。" },
+  { name: "面试题目练习智能体", mark: "题", color: "indigo", group: "career", path: interviewPracticePath, description: "根据目标岗位或简历出题，练习有出处的企业面经题和模拟题。" },
   { name: "PPT生成智能体", mark: "PPT", color: "amber", group: "create", path: presentationPath, description: "对话拟定大纲，确认后生成并下载演示文稿。" },
   { name: "图片生成智能体", mark: "图", color: "rose", group: "create", path: imagePath, description: "用文字生成教学插图、封面和示意图。" },
   { name: "计算机绘图智能体", mark: "▦", color: "indigo", group: "create", path: diagramPath, description: "为课程报告绘制数据流图、时序图等六类技术图。" },
@@ -30,6 +33,7 @@ const agents = [
 
 const agentGroups = [
   { id: "study", title: "学习与练习" },
+  { id: "career", title: "求职与面试" },
   { id: "create", title: "内容创作" },
 ] as const;
 
@@ -44,37 +48,12 @@ function AgentTile({ name, mark, description, path }: { name: string; mark: stri
     : <article className="agent-tile" aria-disabled="true">{content}</article>;
 }
 
-export function InterviewToolsPage() {
-  return (
-    <main className="workspace agent-workspace">
-      <WorkspaceHeader title="面试大师" description="选择求职练习智能体。" />
-      <section className="agent-section" aria-labelledby="interview-tools">
-        <h2 id="interview-tools">面试工具</h2>
-        <ul className="agent-grid">
-          <li className="agent-violet">
-            <AgentTile name="模拟面试智能体" mark="面" path={jobInterviewPath}
-              description="开启摄像头和麦克风，与数字人练习面试，结束后查看表现分析和改进建议。" />
-          </li>
-          <li className="agent-teal">
-            <AgentTile name="简历修改智能体" mark="简" path={resumeAgentPath}
-              description="选择模板填写简历，管理已保存的版本，或上传简历获取修改意见。" />
-          </li>
-          <li className="agent-indigo">
-            <AgentTile name="面试题目练习智能体" mark="题" path={interviewPracticePath}
-              description="根据目标岗位或简历出题，练习有出处的企业面经题和模拟题。" />
-          </li>
-        </ul>
-      </section>
-    </main>
-  );
-}
-
 export function AgentToolsPage({ onSessionExpired }: { onSessionExpired: () => void }) {
   const { resource: customAgents, error, retry } = useAgentResource<Agent[]>(customAgentsApi, onSessionExpired);
   const full = customAgents !== null && customAgents.length >= customAgentLimit;
   return (
     <main className="workspace agent-workspace">
-      <WorkspaceHeader title="智能体工具" description="选择课程辅导、英语与算法练习，或创建课件、技术图、图片和视频。" />
+      <WorkspaceHeader title="智能体工具" description="在这里学习和练习、准备求职面试，或创建课件、图片和视频。" />
       {agentGroups.map((group) => (
         <section className="agent-section" key={group.id} aria-labelledby={`agents-${group.id}`}>
           <h2 id={`agents-${group.id}`}>{group.title}</h2>

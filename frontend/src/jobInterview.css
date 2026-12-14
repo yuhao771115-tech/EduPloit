@@ -25,7 +25,21 @@
 
 .interview-tools, .interview-session { display: grid; min-width: 0; gap: 1.15rem; }
 .interview-session .actions:empty { display: none; }
-.interview-stage { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.15rem; }
+.interview-stage {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.15rem;
+}
+
+.interview-question {
+  margin: .6rem 0 0;
+  padding: .9rem 1.05rem;
+  border: 1px solid var(--interview-line);
+  border-radius: 12px;
+  background: #faf9fc;
+}
+.interview-question h3 { margin: 0 0 .35rem; color: #553f9a; }
+.interview-question p { margin: 0; }
 .interview-tools {
   contain: size;
   min-height: 0;
@@ -42,59 +56,117 @@
 .interview-panel h3 { margin: 1rem 0 .45rem; font-size: 1rem; }
 .interview-panel p { margin: .4rem 0 .9rem; line-height: 1.6; overflow-wrap: anywhere; }
 .interview-panel .actions { margin-top: 1rem; }
-.interview-panel summary { cursor: pointer; overflow-wrap: anywhere; }
 .interview-tool-panel {
   display: flex;
   flex-direction: column;
   min-height: 0;
   overflow: auto;
 }
-.interview-tool-panel > :not(.interview-tool-list) { flex: none; }
+.interview-tool-panel > * { flex: none; }
 .interview-tool-panel > button { align-self: flex-start; }
-.interview-tool-panel > .interview-career-trigger {
-  align-self: stretch;
+.interview-dialog {
+  width: min(58rem, calc(100vw - 2rem));
+  max-width: none;
+  max-height: calc(100dvh - 2rem);
+  border: none;
+  border-radius: 22px;
+  padding: 0;
+  color: var(--interview-ink);
+  box-shadow: 0 24px 90px #17112c45;
+  overscroll-behavior: contain;
+}
+.interview-dialog::backdrop { background: #17132d70; backdrop-filter: blur(5px); }
+.interview-dialog > header, .interview-dialog > footer {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: .65rem;
-  margin-top: .85rem;
-  text-align: start;
+  gap: .8rem;
 }
-.interview-career-trigger span {
-  width: .5rem;
-  height: .5rem;
-  border: solid currentColor;
-  border-width: 0 1.5px 1.5px 0;
-  transform: translateY(-.12rem) rotate(45deg);
+.interview-dialog > header, .interview-dialog > footer { padding: 1.15rem 1.5rem; }
+.interview-dialog h2 { font-size: 1.2rem; }
+.interview-dialog p { color: var(--muted); font-size: .86rem; }
+.interview-dialog-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.3rem;
+  height: 2.3rem;
+  margin-left: auto;
+  border: 0;
+  border-radius: 50%;
+  font-size: 1.55rem;
+  line-height: 1;
+  color: var(--muted);
+  background: #f3f4fa;
 }
-.interview-career-trigger:has(+ :popover-open) span { transform: translateY(.12rem) rotate(225deg); }
-.interview-career-popover {
-  width: min(26rem, calc(100vw - 2rem));
-  max-height: min(24rem, calc(100dvh - 2rem));
-  padding: .65rem;
-  border: 1px solid var(--interview-line);
-  border-radius: 12px;
-  color: var(--interview-ink);
-  background: #fff;
-  box-shadow: 0 14px 38px #28213c2b;
+.interview-dialog-close:hover { background: var(--accent-soft); color: var(--blue); }
+
+.interview-career-picker { width: min(48rem, calc(100vw - 2rem)); }
+.interview-career-picker[open] { display: flex; flex-direction: column; }
+.interview-career-picker > footer { justify-content: flex-end; }
+.interview-career-content {
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: #b4aacc #f0edf7;
+  padding: 1rem 1.5rem;
+  border-block: 1px solid var(--interview-line);
+  background: #f8f7fc;
 }
-.interview-career-popover > .interview-list { margin: 0; }
+.interview-career-feedback { padding: .75rem 0; }
+.interview-career-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .8rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.interview-career-options button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: .45rem;
+  width: 100%;
+  height: 100%;
+  padding: .9rem;
+  border: 1px solid var(--interview-line);
+  border-radius: 14px;
+  color: var(--interview-ink);
+  background: #fff;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.interview-career-options button:hover:enabled {
+  border-color: var(--accent-line);
+  background: #fcfaff;
+}
+.interview-career-options strong {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  max-width: 100%;
+  padding: .32rem .75rem;
+  border-radius: 1rem;
+  color: var(--accent-hover);
+  background: var(--accent-soft);
+  font-size: .9rem;
+}
+.interview-career-options strong::after {
+  content: "";
+  flex: none;
+  width: .35rem;
+  height: .35rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+.interview-career-options small { color: var(--muted); font-size: .8rem; }
+.interview-career-options .interview-career-reason { font-size: .88rem; }
 
-@supports (position-area: block-end span-inline-end) {
-  .interview-career-popover {
-    inset: auto;
-    margin: .35rem 0 .75rem;
-    position-area: block-end span-inline-end;
-    position-try-fallbacks: flip-block;
-    justify-self: start;
-    align-self: start;
-    width: anchor-size(width);
-    max-height: min(24rem, calc(100% - 1.1rem));
+@media (max-width: 580px) {
+  .interview-career-picker > header, .interview-career-picker > footer, .interview-career-content {
+    padding: .8rem 1rem;
   }
+  .interview-career-options { grid-template-columns: 1fr; }
 }
 
 .interview-review { max-width: 650px; }
@@ -111,7 +183,7 @@
 .interview-list li { padding: .75rem .85rem; border: 1px solid var(--interview-line); border-radius: 10px; background: #faf9fc; overflow-wrap: anywhere; }
 .interview-list p:last-child { margin-bottom: 0; }
 .interview-list li h3 { margin-top: 0; }
-.interview-tool-list, .interview-report-review > .interview-list {
+.interview-report-review > .interview-list {
   min-height: 0;
   grid-auto-rows: max-content;
   align-content: start;
@@ -121,54 +193,88 @@
   scrollbar-color: #b4aacc #f0edf7;
   scrollbar-gutter: stable;
 }
-.interview-tool-list summary { font-weight: 650; }
-.interview-tool-list summary::marker { color: #6752a5; }
-.interview-inline-actions { display: flex; gap: .8rem; margin-top: .5rem; }
-.interview-resume-text { white-space: pre-wrap; }
 .interview-status { grid-column: 1 / -1; margin: 0; }
 
 .interview-feed {
   position: relative;
-  align-self: start;
   aspect-ratio: 3 / 2;
   overflow: hidden;
   border-radius: 16px;
   background: #29242f;
 }
 
-.interview-host-motion {
-  position: absolute;
-  inset: 0;
-  transform-origin: 50% 60%;
-  will-change: transform;
+.interview-voice {
+  --voice-level: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8.5%;
+  background: #262347;
 }
 
-.interview-host-portrait {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+.interview-mic {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 21%;
+  aspect-ratio: 1;
+  color: white;
+  background: #7957ed;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #ffffff38;
 }
 
-.interview-host-mouth, .interview-host-eyes {
+.interview-mic svg { width: 52%; }
+.interview-mic::before, .interview-mic::after {
+  content: "";
   position: absolute;
-  pointer-events: none;
+  inset: -12%;
+  border-radius: 50%;
+  background: #aa93ff1a;
+  border: 1px solid #bdaaff3d;
 }
+.interview-mic::after { inset: -24%; background: none; border-color: #bdaaff26; }
 
-/* WebGL stage: one full-frame warp of portrait + lip/eye patches. Hidden until the context is ready,
-   so the 2D fallback underneath stays visible on devices without WebGL. */
-.interview-host-stage {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
+.interview-wave {
+  width: 22%;
+  height: 25%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   opacity: 0;
-  transition: opacity .25s ease;
 }
-.interview-host-stage[data-ready="true"] { opacity: 1; }
-.interview-host-motion:has(.interview-host-stage[data-ready="true"]) .interview-host-mouth,
-.interview-host-motion:has(.interview-host-stage[data-ready="true"]) .interview-host-eyes { visibility: hidden; }
+.interview-wave:last-child { flex-direction: row-reverse; }
+.interview-wave > span {
+  width: 4.5%;
+  border-radius: 999px;
+  background: #c7bcff;
+}
+.interview-voice[data-speaking="true"] .interview-wave { opacity: 1; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .interview-voice[data-speaking="true"] .interview-wave {
+    transform: scaleY(calc(.12 + .88 * var(--voice-level)));
+    opacity: calc(.35 + .65 * var(--voice-level));
+    transition: transform 90ms ease-out, opacity 90ms ease-out;
+  }
+  .interview-voice[data-speaking="true"] .interview-wave > span {
+    animation-name: interview-wave-pulse;
+    animation-duration: .62s;
+    animation-timing-function: ease-in-out;
+    animation-iteration-count: infinite;
+  }
+  .interview-voice[data-speaking="true"] .interview-mic::after {
+    transform: scale(calc(1 + .13 * var(--voice-level)));
+    background: #a58aff14;
+    border-color: #bdaaff66;
+    transition: transform 120ms ease-out;
+  }
+}
+
+@keyframes interview-wave-pulse {
+  0%, 100% { transform: scaleY(.4); opacity: .55; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
 
 .interview-camera {
   display: grid;
@@ -204,7 +310,6 @@
 @media (max-width: 840px) {
   .interview-setup, .interview-report { grid-template-columns: 1fr; }
   .interview-tools { grid-template-rows: none; contain: none; }
-  .interview-tool-list { max-height: 15rem; }
   .interview-report-review { contain: none; }
 }
 

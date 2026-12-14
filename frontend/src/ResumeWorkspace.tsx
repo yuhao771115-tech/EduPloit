@@ -3,7 +3,7 @@ import type { CSSProperties, FormEvent } from "react";
 import { Link } from "react-router";
 import { DemoApiError, demoRequest } from "./demoApi";
 import { FilePicker } from "./FilePicker";
-import { emptyTarget, interviewToolsPath, jobInterviewApi, readResumes, resumeStorageKey, writeResumes } from "./jobInterview";
+import { emptyTarget, careerToolsPath, jobInterviewApi, readResumes, resumeStorageKey, writeResumes } from "./jobInterview";
 import type { ResumeDraft as Draft, SavedResume } from "./jobInterview";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import "./resumeWorkspace.css";
@@ -351,7 +351,7 @@ export function ResumeWorkspace({ username, onSessionExpired }: { username: stri
 
   return <main className="workspace resume-workspace">
     <WorkspaceHeader title="简历修改智能体" tone="study"
-      actions={<Link to={interviewToolsPath} className="secondary workspace-hero-link">返回面试大师</Link>} />
+      actions={<Link to={careerToolsPath} className="secondary workspace-hero-link">返回智能体工具</Link>} />
     <nav className="resume-modes" aria-label="简历功能">
       <button type="button" className="secondary" aria-pressed={mode === "build"} disabled={busy}
         onClick={() => changeMode("build")}>制作简历</button>

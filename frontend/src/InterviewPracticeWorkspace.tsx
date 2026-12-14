@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { Link } from "react-router";
 import { DemoApiError } from "./demoApi";
 import { FilePicker } from "./FilePicker";
-import { interviewToolsPath, jobRequest, readResumes, resumeStorageKey } from "./jobInterview";
+import { careerToolsPath, jobRequest, readResumes, resumeStorageKey } from "./jobInterview";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import "./interviewPractice.css";
 
@@ -105,7 +105,7 @@ export function InterviewPracticeWorkspace({ username, onSessionExpired }: {
 
   return <main className="workspace interview-practice-workspace">
     <WorkspaceHeader title="面试题目练习智能体" tone="study"
-      actions={<Link className="secondary workspace-hero-link" to={interviewToolsPath}>返回面试大师</Link>} />
+      actions={<Link className="secondary workspace-hero-link" to={careerToolsPath}>返回智能体工具</Link>} />
     <div className="interview-practice-grid">
       <form className="card interview-practice-form" onSubmit={(event) => void generate(event)}>
         <h2>出题条件</h2>
